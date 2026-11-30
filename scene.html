@@ -1,0 +1,1757 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8" />
+<title>Pajak Jendela 1696 — 3D Animated Short</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body {
+    width: 1080px;
+    height: 1920px;
+    overflow: hidden;
+    background: #0a0a0e;
+    font-family: "Noto Sans", "DejaVu Sans", "Liberation Sans", Arial, sans-serif;
+  }
+  #stage {
+    position: relative;
+    width: 1080px;
+    height: 1920px;
+  }
+  #gl-canvas, #hud-canvas {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 1080px;
+    height: 1920px;
+    display: block;
+  }
+</style>
+</head>
+<body>
+<div id="stage">
+  <canvas id="gl-canvas" width="1080" height="1920"></canvas>
+  <canvas id="hud-canvas" width="1080" height="1920"></canvas>
+</div>
+
+<script type="module">
+import * as THREE from "./node_modules/three/build/three.module.js";
+
+const W = 1080;
+const H = 1920;
+
+// ---------------------------------------------------------------------------
+// Deterministic PRNG so every frame is 100% reproducible
+// ---------------------------------------------------------------------------
+function mulberry32(seed) {
+  let a = seed >>> 0;
+  return function () {
+    a |= 0; a = (a + 0x6D2B79F5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+const lerp = (a, b, t) => a + (b - a) * t;
+const smoothstep = (e0, e1, x) => {
+  const t = clamp((x - e0) / (e1 - e0), 0, 1);
+  return t * t * (3 - 2 * t);
+};
+const easeOutBack = (t) => {
+  const c1 = 1.70158;
+  const c3 = c1 + 1;
+  return 1 + c3 * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2);
+};
+
+// ---------------------------------------------------------------------------
+// Renderer & HUD setup
+// ---------------------------------------------------------------------------
+const glCanvas = document.getElementById("gl-canvas");
+const hudCanvas = document.getElementById("hud-canvas");
+const hudCtx = hudCanvas.getContext("2d");
+
+const renderer = new THREE.WebGLRenderer({
+  canvas: glCanvas,
+  antialias: true,
+  preserveDrawingBuffer: true,
+  powerPreference: "high-performance",
+});
+renderer.setSize(W, H, false);
+renderer.setPixelRatio(1);
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.12;
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(42, W / H, 0.1, 160);
+
+// ---------------------------------------------------------------------------
+// Procedural PBR Canvas Textures
+// ---------------------------------------------------------------------------
+function makeBrickTexture({ baseColors, mortarColor, cols = 8, rows = 16, seed = 1, bump = false }) {
+  const c = document.createElement("canvas");
+  c.width = 512; c.height = 512;
+  const ctx = c.getContext("2d");
+  const rng = mulberry32(seed);
+  ctx.fillStyle = bump ? "#282828" : mortarColor;
+  ctx.fillRect(0, 0, 512, 512);
+
+  const bw = 512 / cols;
+  const bh = 512 / rows;
+  const gap = 3.5;
+
+  for (let r = 0; r < rows; r++) {
+    const offset = (r % 2) * (bw * 0.5);
+    for (let col = -1; col <= cols; col++) {
+      const x = col * bw + offset;
+      const y = r * bh;
+      if (bump) {
+        const g = 185 + Math.floor(rng() * 55);
+        ctx.fillStyle = `rgb(${g},${g},${g})`;
+      } else {
+        ctx.fillStyle = baseColors[Math.floor(rng() * baseColors.length)];
+      }
+      ctx.fillRect(x + gap * 0.5, y + gap * 0.5, bw - gap, bh - gap);
+      // Subtle surface grain
+      ctx.fillStyle = bump
+        ? `rgba(255,255,255,${0.08 * rng()})`
+        : `rgba(0,0,0,${0.06 + 0.10 * rng()})`;
+      ctx.fillRect(x + gap * 0.5, y + bh - gap - 3, bw - gap, 3);
+    }
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  if (!bump) tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+function makeWoodTexture(seed = 11, dark = false) {
+  const c = document.createElement("canvas");
+  c.width = 512; c.height = 512;
+  const ctx = c.getContext("2d");
+  const rng = mulberry32(seed);
+  ctx.fillStyle = dark ? "#3a2518" : "#6c482c";
+  ctx.fillRect(0, 0, 512, 512);
+  for (let i = 0; i < 180; i++) {
+    const y = rng() * 512;
+    const h = 1 + rng() * 5;
+    ctx.fillStyle = rng() > 0.5
+      ? `rgba(20,10,4,${0.08 + rng() * 0.14})`
+      : `rgba(180,130,85,${0.05 + rng() * 0.08})`;
+    ctx.fillRect(0, y, 512, h);
+  }
+  // Plank seams
+  ctx.fillStyle = "rgba(15,8,4,0.55)";
+  for (let p = 1; p < 6; p++) {
+    ctx.fillRect(p * (512 / 6), 0, 3, 512);
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+function makeCobbleTexture(seed = 33) {
+  const c = document.createElement("canvas");
+  c.width = 512; c.height = 512;
+  const ctx = c.getContext("2d");
+  const rng = mulberry32(seed);
+  ctx.fillStyle = "#26282b";
+  ctx.fillRect(0, 0, 512, 512);
+  const cols = 10, rows = 14;
+  const cw = 512 / cols, ch = 512 / rows;
+  for (let r = 0; r < rows; r++) {
+    const ox = (r % 2) * (cw * 0.5);
+    for (let col = -1; col <= cols; col++) {
+      const v = 68 + Math.floor(rng() * 44);
+      ctx.fillStyle = `rgb(${v + 4},${v + 2},${v})`;
+      ctx.beginPath();
+      ctx.roundRect(col * cw + ox + 3, r * ch + 3, cw - 6, ch - 6, 7);
+      ctx.fill();
+    }
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(4, 4);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+function makeParchmentMapTexture() {
+  const c = document.createElement("canvas");
+  c.width = 512; c.height = 512;
+  const ctx = c.getContext("2d");
+  ctx.fillStyle = "#e6d2a2";
+  ctx.fillRect(0, 0, 512, 512);
+  // Subtle map landmasses
+  ctx.fillStyle = "#c8ae78";
+  ctx.beginPath();
+  ctx.ellipse(160, 210, 90, 120, 0.2, 0, Math.PI * 2);
+  ctx.ellipse(360, 270, 110, 130, -0.3, 0, Math.PI * 2);
+  ctx.fill();
+  // Grid lines
+  ctx.strokeStyle = "rgba(90,65,35,0.28)";
+  ctx.lineWidth = 2;
+  for (let i = 64; i < 512; i += 64) {
+    ctx.beginPath(); ctx.moveTo(i, 0); ctx.lineTo(i, 512); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(0, i); ctx.lineTo(512, i); ctx.stroke();
+  }
+  // Red battle arrows & 1696 header
+  ctx.strokeStyle = "#a3221c";
+  ctx.lineWidth = 5;
+  ctx.setLineDash([12, 8]);
+  ctx.beginPath(); ctx.moveTo(140, 240); ctx.quadraticCurveTo(250, 150, 350, 250); ctx.stroke();
+  ctx.setLineDash([]);
+  ctx.fillStyle = "#4a2c14";
+  ctx.font = "bold 44px serif";
+  ctx.fillText("1696 WAR", 150, 74);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+function makeSmokeSpriteTexture(r = 120, g = 240, b = 105) {
+  const c = document.createElement("canvas");
+  c.width = 128; c.height = 128;
+  const ctx = c.getContext("2d");
+  const grad = ctx.createRadialGradient(64, 64, 4, 64, 64, 62);
+  grad.addColorStop(0.0, `rgba(${r},${g},${b},0.85)`);
+  grad.addColorStop(0.45, `rgba(${r},${g},${b},0.38)`);
+  grad.addColorStop(1.0, `rgba(${r},${g},${b},0.0)`);
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, 128, 128);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+function makeBadgeTexture(text, bgColor = "#ffd43b", textColor = "#1b1408", border = "#fff4c2") {
+  const c = document.createElement("canvas");
+  c.width = 256; c.height = 128;
+  const ctx = c.getContext("2d");
+  ctx.fillStyle = bgColor;
+  ctx.beginPath();
+  ctx.roundRect(8, 14, 240, 100, 28);
+  ctx.fill();
+  ctx.lineWidth = 8;
+  ctx.strokeStyle = border;
+  ctx.stroke();
+  ctx.fillStyle = textColor;
+  ctx.font = "900 54px 'Noto Sans', Arial, sans-serif";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillText(text, 128, 66);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+// Shared textures & materials
+const londonBrickMap = makeBrickTexture({
+  baseColors: ["#b99a62", "#c3a46b", "#a88751", "#b3925b", "#9b7d4a"],
+  mortarColor: "#6d604b",
+  cols: 8, rows: 16, seed: 101,
+});
+const londonBrickBump = makeBrickTexture({
+  baseColors: [], mortarColor: "#000", cols: 8, rows: 16, seed: 101, bump: true,
+});
+const redBrickMap = makeBrickTexture({
+  baseColors: ["#9f452d", "#ad4c32", "#8e3a24", "#b45338", "#843521"],
+  mortarColor: "#8a857b",
+  cols: 6, rows: 12, seed: 202,
+});
+const redBrickBump = makeBrickTexture({
+  baseColors: [], mortarColor: "#000", cols: 6, rows: 12, seed: 202, bump: true,
+});
+const oakWoodMap = makeWoodTexture(41, false);
+const darkWoodMap = makeWoodTexture(52, true);
+const cobbleMap = makeCobbleTexture(77);
+const parchmentMap = makeParchmentMapTexture();
+const greenSmokeTex = makeSmokeSpriteTexture(135, 245, 110);
+const dustSmokeTex = makeSmokeSpriteTexture(235, 210, 175);
+
+const MAT = {
+  londonBrick: new THREE.MeshStandardMaterial({
+    map: londonBrickMap, bumpMap: londonBrickBump, bumpScale: 0.04, roughness: 0.88, metalness: 0.02,
+  }),
+  redBrick: new THREE.MeshStandardMaterial({
+    map: redBrickMap, bumpMap: redBrickBump, bumpScale: 0.05, roughness: 0.85, metalness: 0.02,
+  }),
+  singleBrick: new THREE.MeshStandardMaterial({ color: 0xa7452b, roughness: 0.86 }),
+  mortar: new THREE.MeshStandardMaterial({ color: 0x8f8a80, roughness: 0.95 }),
+  stone: new THREE.MeshStandardMaterial({ color: 0xd9cfbc, roughness: 0.82 }),
+  darkStone: new THREE.MeshStandardMaterial({ color: 0x56544f, roughness: 0.9 }),
+  iron: new THREE.MeshStandardMaterial({ color: 0x202328, roughness: 0.42, metalness: 0.78 }),
+  gold: new THREE.MeshStandardMaterial({ color: 0xf4c542, roughness: 0.25, metalness: 0.88 }),
+  oak: new THREE.MeshStandardMaterial({ map: oakWoodMap, roughness: 0.78 }),
+  darkWood: new THREE.MeshStandardMaterial({ map: darkWoodMap, roughness: 0.72 }),
+  cobble: new THREE.MeshStandardMaterial({ map: cobbleMap, roughness: 0.85 }),
+  glassLit: new THREE.MeshStandardMaterial({
+    color: 0xffdf99, emissive: 0xffb84d, emissiveIntensity: 0.55, roughness: 0.15, metalness: 0.2,
+  }),
+  glassDark: new THREE.MeshStandardMaterial({
+    color: 0x1b2634, roughness: 0.15, metalness: 0.5,
+  }),
+  skin: new THREE.MeshStandardMaterial({ color: 0xe6b89c, roughness: 0.62 }),
+  skinPale: new THREE.MeshStandardMaterial({ color: 0xc9b4a4, roughness: 0.68 }),
+  white: new THREE.MeshStandardMaterial({ color: 0xf1eee6, roughness: 0.75 }),
+  darkInterior: new THREE.MeshStandardMaterial({ color: 0x131618, roughness: 0.95 }),
+};
+
+// ---------------------------------------------------------------------------
+// Stylized 3D Character Builder (Zack D. Films inspired articulated figures)
+// ---------------------------------------------------------------------------
+function createCharacter({
+  coatColor = 0x262930,
+  vestColor = 0x4c3f2e,
+  pantsColor = 0x1e2024,
+  hairColor = 0x3b2a1e,
+  skinMat = MAT.skin,
+  hat = "none", // "crown", "tricorn", "flatcap", "tophat", "none"
+  eyebrowTilt = 0, // positive = angry, negative = sad/worried
+  wig = false,
+  scale = 1.0,
+} = {}) {
+  const root = new THREE.Group();
+  root.scale.setScalar(scale);
+
+  const coatMat = new THREE.MeshStandardMaterial({ color: coatColor, roughness: 0.78 });
+  const vestMat = new THREE.MeshStandardMaterial({ color: vestColor, roughness: 0.8 });
+  const pantsMat = new THREE.MeshStandardMaterial({ color: pantsColor, roughness: 0.85 });
+  const hairMat = new THREE.MeshStandardMaterial({ color: hairColor, roughness: 0.8 });
+
+  // Legs
+  const leftLeg = new THREE.Group();
+  leftLeg.position.set(-0.14, 0.78, 0);
+  const legGeo = new THREE.CapsuleGeometry(0.085, 0.58, 6, 12);
+  const llMesh = new THREE.Mesh(legGeo, pantsMat);
+  llMesh.position.y = -0.36; llMesh.castShadow = true;
+  leftLeg.add(llMesh);
+  const shoeGeo = new THREE.BoxGeometry(0.14, 0.10, 0.26);
+  const lShoe = new THREE.Mesh(shoeGeo, MAT.iron);
+  lShoe.position.set(0, -0.73, 0.05);
+  leftLeg.add(lShoe);
+  root.add(leftLeg);
+
+  const rightLeg = new THREE.Group();
+  rightLeg.position.set(0.14, 0.78, 0);
+  const rlMesh = new THREE.Mesh(legGeo, pantsMat);
+  rlMesh.position.y = -0.36; rlMesh.castShadow = true;
+  rightLeg.add(rlMesh);
+  const rShoe = new THREE.Mesh(shoeGeo, MAT.iron);
+  rShoe.position.set(0, -0.73, 0.05);
+  rightLeg.add(rShoe);
+  root.add(rightLeg);
+
+  // Upper body pivot (for breathing / leaning)
+  const upper = new THREE.Group();
+  upper.position.set(0, 0.80, 0);
+  root.add(upper);
+
+  // Torso / Coat
+  const torso = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.28, 0.68, 16), coatMat);
+  torso.position.y = 0.34; torso.castShadow = true; torso.receiveShadow = true;
+  upper.add(torso);
+
+  // Coat skirt flare
+  const skirt = new THREE.Mesh(new THREE.CylinderGeometry(0.27, 0.34, 0.32, 16), coatMat);
+  skirt.position.y = -0.05; skirt.castShadow = true;
+  upper.add(skirt);
+
+  // Inner vest & white collar
+  const vest = new THREE.Mesh(new THREE.BoxGeometry(0.20, 0.54, 0.14), vestMat);
+  vest.position.set(0, 0.34, 0.19);
+  upper.add(vest);
+  const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.10, 0.13, 0.12, 12), MAT.white);
+  collar.position.set(0, 0.68, 0.02);
+  upper.add(collar);
+
+  // Head group
+  const headGroup = new THREE.Group();
+  headGroup.position.set(0, 0.87, 0);
+  upper.add(headGroup);
+
+  const head = new THREE.Mesh(new THREE.SphereGeometry(0.19, 20, 18), skinMat);
+  head.scale.set(0.92, 1.08, 0.96);
+  head.castShadow = true;
+  headGroup.add(head);
+
+  // Nose
+  const nose = new THREE.Mesh(new THREE.ConeGeometry(0.032, 0.08, 8), skinMat);
+  nose.rotation.x = Math.PI * 0.5;
+  nose.position.set(0, -0.01, 0.19);
+  headGroup.add(nose);
+
+  // Eyes & eyebrows
+  const eyeWMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.3 });
+  const pupilMat = new THREE.MeshStandardMaterial({ color: 0x16181c, roughness: 0.2 });
+  for (const side of [-1, 1]) {
+    const eye = new THREE.Mesh(new THREE.SphereGeometry(0.030, 10, 10), eyeWMat);
+    eye.position.set(side * 0.068, 0.035, 0.155);
+    headGroup.add(eye);
+    const pupil = new THREE.Mesh(new THREE.SphereGeometry(0.016, 8, 8), pupilMat);
+    pupil.position.set(side * 0.068, 0.035, 0.178);
+    headGroup.add(pupil);
+
+    const brow = new THREE.Mesh(new THREE.BoxGeometry(0.068, 0.018, 0.02), hairMat);
+    brow.position.set(side * 0.068, 0.082, 0.168);
+    brow.rotation.z = -side * eyebrowTilt;
+    headGroup.add(brow);
+  }
+
+  // Hair or 17th-century powdered wig
+  if (wig) {
+    const wigMat = new THREE.MeshStandardMaterial({ color: 0xe6e1d3, roughness: 0.85 });
+    const wigTop = new THREE.Mesh(new THREE.SphereGeometry(0.21, 16, 14), wigMat);
+    wigTop.position.set(0, 0.05, -0.02);
+    headGroup.add(wigTop);
+    for (const side of [-1, 1]) {
+      for (let i = 0; i < 3; i++) {
+        const curl = new THREE.Mesh(new THREE.SphereGeometry(0.085, 10, 10), wigMat);
+        curl.position.set(side * 0.18, 0.02 - i * 0.095, -0.02 - i * 0.01);
+        headGroup.add(curl);
+      }
+    }
+  } else {
+    const hair = new THREE.Mesh(
+      new THREE.SphereGeometry(0.198, 16, 14, 0, Math.PI * 2, 0, Math.PI * 0.56),
+      hairMat
+    );
+    hair.position.set(0, 0.03, -0.015);
+    headGroup.add(hair);
+  }
+
+  // Hats
+  if (hat === "crown") {
+    const crown = new THREE.Mesh(new THREE.CylinderGeometry(0.17, 0.145, 0.13, 12), MAT.gold);
+    crown.position.set(0, 0.24, 0);
+    headGroup.add(crown);
+    const velvet = new THREE.Mesh(new THREE.SphereGeometry(0.14, 12, 10), new THREE.MeshStandardMaterial({ color: 0x8b1518, roughness: 0.8 }));
+    velvet.position.set(0, 0.26, 0);
+    headGroup.add(velvet);
+  } else if (hat === "tricorn") {
+    const hatMat = new THREE.MeshStandardMaterial({ color: 0x1a1c20, roughness: 0.85 });
+    const brim = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.30, 0.04, 3), hatMat);
+    brim.position.set(0, 0.17, 0.02);
+    brim.rotation.y = Math.PI;
+    headGroup.add(brim);
+    const dome = new THREE.Mesh(new THREE.SphereGeometry(0.18, 14, 10), hatMat);
+    dome.position.set(0, 0.20, 0);
+    headGroup.add(dome);
+  } else if (hat === "flatcap") {
+    const capMat = new THREE.MeshStandardMaterial({ color: 0x6b4b32, roughness: 0.9 });
+    const cap = new THREE.Mesh(new THREE.SphereGeometry(0.21, 14, 10), capMat);
+    cap.scale.set(1.05, 0.45, 1.15);
+    cap.position.set(0, 0.18, 0.02);
+    headGroup.add(cap);
+    const visor = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.16, 0.02, 12), capMat);
+    visor.position.set(0, 0.14, 0.14);
+    headGroup.add(visor);
+  } else if (hat === "tophat") {
+    const hatMat = new THREE.MeshStandardMaterial({ color: 0x16181c, roughness: 0.65 });
+    const brim = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.28, 0.025, 20), hatMat);
+    brim.position.set(0, 0.17, 0);
+    headGroup.add(brim);
+    const cyl = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.16, 0.32, 20), hatMat);
+    cyl.position.set(0, 0.33, 0);
+    headGroup.add(cyl);
+  }
+
+  // Arms (articulated shoulder + elbow)
+  function makeArm(side) {
+    const shoulder = new THREE.Group();
+    shoulder.position.set(side * 0.29, 0.58, 0);
+    const upperArm = new THREE.Mesh(new THREE.CapsuleGeometry(0.068, 0.26, 6, 10), coatMat);
+    upperArm.position.y = -0.15; upperArm.castShadow = true;
+    shoulder.add(upperArm);
+
+    const elbow = new THREE.Group();
+    elbow.position.set(0, -0.30, 0);
+    shoulder.add(elbow);
+    const forearm = new THREE.Mesh(new THREE.CapsuleGeometry(0.058, 0.24, 6, 10), coatMat);
+    forearm.position.y = -0.14; forearm.castShadow = true;
+    elbow.add(forearm);
+    const hand = new THREE.Mesh(new THREE.SphereGeometry(0.062, 10, 10), skinMat);
+    hand.position.y = -0.29;
+    elbow.add(hand);
+
+    upper.add(shoulder);
+    return { shoulder, elbow, hand };
+  }
+
+  const leftArm = makeArm(-1);
+  const rightArm = makeArm(1);
+
+  return { root, upper, headGroup, leftArm, rightArm, leftLeg, rightLeg };
+}
+
+// ---------------------------------------------------------------------------
+// Reusable Georgian Window Module (can be lit glass or bricked-up)
+// ---------------------------------------------------------------------------
+function createGeorgianWindow({ bricked = false, width = 1.4, height = 2.4 } = {}) {
+  const g = new THREE.Group();
+  const frameT = 0.14;
+
+  // Stone surround (left, right, top lintel, keystone, sill)
+  const leftFrame = new THREE.Mesh(new THREE.BoxGeometry(frameT, height, 0.22), MAT.stone);
+  leftFrame.position.set(-width / 2 - frameT / 2, 0, 0.05);
+  leftFrame.castShadow = true; leftFrame.receiveShadow = true;
+  g.add(leftFrame);
+
+  const rightFrame = new THREE.Mesh(new THREE.BoxGeometry(frameT, height, 0.22), MAT.stone);
+  rightFrame.position.set(width / 2 + frameT / 2, 0, 0.05);
+  rightFrame.castShadow = true; rightFrame.receiveShadow = true;
+  g.add(rightFrame);
+
+  const lintel = new THREE.Mesh(new THREE.BoxGeometry(width + frameT * 2 + 0.22, 0.24, 0.30), MAT.stone);
+  lintel.position.set(0, height / 2 + 0.12, 0.09);
+  lintel.castShadow = true;
+  g.add(lintel);
+
+  const keystone = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.38, 0.34), MAT.stone);
+  keystone.position.set(0, height / 2 + 0.14, 0.11);
+  keystone.castShadow = true;
+  g.add(keystone);
+
+  const sill = new THREE.Mesh(new THREE.BoxGeometry(width + frameT * 2 + 0.18, 0.16, 0.32), MAT.stone);
+  sill.position.set(0, -height / 2 - 0.08, 0.10);
+  sill.castShadow = true;
+  g.add(sill);
+
+  let paneMesh;
+  if (bricked) {
+    paneMesh = new THREE.Mesh(new THREE.BoxGeometry(width, height, 0.14), MAT.redBrick);
+    paneMesh.position.set(0, 0, -0.02);
+    paneMesh.receiveShadow = true;
+    g.add(paneMesh);
+  } else {
+    paneMesh = new THREE.Mesh(new THREE.PlaneGeometry(width, height), MAT.glassLit.clone());
+    paneMesh.position.set(0, 0, -0.01);
+    g.add(paneMesh);
+    // Georgian wooden muntins (crossbars)
+    const vBar = new THREE.Mesh(new THREE.BoxGeometry(0.05, height, 0.06), MAT.white);
+    vBar.position.set(0, 0, 0.02);
+    g.add(vBar);
+    for (const fy of [-0.55, 0.0, 0.55]) {
+      const hBar = new THREE.Mesh(new THREE.BoxGeometry(width, 0.05, 0.06), MAT.white);
+      hBar.position.set(0, fy, 0.02);
+      g.add(hBar);
+    }
+  }
+  return { group: g, paneMesh };
+}
+
+// ---------------------------------------------------------------------------
+// Global Lighting Rig (reconfigured per scene)
+// ---------------------------------------------------------------------------
+const hemiLight = new THREE.HemisphereLight(0xffe8c8, 0x2b3040, 0.85);
+scene.add(hemiLight);
+
+const sunLight = new THREE.DirectionalLight(0xffe2b5, 2.2);
+sunLight.position.set(8, 14, 10);
+sunLight.castShadow = true;
+sunLight.shadow.mapSize.set(1024, 1024);
+sunLight.shadow.camera.near = 1;
+sunLight.shadow.camera.far = 45;
+sunLight.shadow.camera.left = -12;
+sunLight.shadow.camera.right = 12;
+sunLight.shadow.camera.top = 12;
+sunLight.shadow.camera.bottom = -12;
+sunLight.shadow.bias = -0.001;
+scene.add(sunLight);
+
+const accentLight = new THREE.PointLight(0xffaa44, 0, 18);
+scene.add(accentLight);
+
+// ===========================================================================
+// SCENE 1 (0.00 - 6.20s): Georgian London Street -> Dolly to Bricked Window
+// ===========================================================================
+const s1 = new THREE.Group();
+scene.add(s1);
+{
+  const ground = new THREE.Mesh(new THREE.PlaneGeometry(36, 26), MAT.cobble);
+  ground.rotation.x = -Math.PI / 2;
+  ground.receiveShadow = true;
+  s1.add(ground);
+
+  // Main Georgian townhouse facade
+  const facade = new THREE.Mesh(new THREE.BoxGeometry(14, 12, 1.0), MAT.londonBrick);
+  facade.position.set(0, 6, -3.5);
+  facade.receiveShadow = true;
+  s1.add(facade);
+
+  // Stone cornice
+  const cornice = new THREE.Mesh(new THREE.BoxGeometry(14.4, 0.45, 1.4), MAT.stone);
+  cornice.position.set(0, 11.8, -3.35);
+  s1.add(cornice);
+
+  // Hero bricked-up window dead center + flanking windows
+  const heroWin = createGeorgianWindow({ bricked: true, width: 1.55, height: 2.75 });
+  heroWin.group.position.set(0, 4.4, -2.96);
+  s1.add(heroWin.group);
+
+  const leftWin = createGeorgianWindow({ bricked: false, width: 1.5, height: 2.6 });
+  leftWin.group.position.set(-3.4, 4.4, -2.96);
+  s1.add(leftWin.group);
+
+  const rightWin = createGeorgianWindow({ bricked: true, width: 1.5, height: 2.6 });
+  rightWin.group.position.set(3.4, 4.4, -2.96);
+  s1.add(rightWin.group);
+
+  // Upper floor windows
+  for (const x of [-3.4, 0, 3.4]) {
+    const uw = createGeorgianWindow({ bricked: x === 0, width: 1.45, height: 2.2 });
+    uw.group.position.set(x, 8.6, -2.96);
+    s1.add(uw.group);
+  }
+
+  // Iron drainpipe & Victorian railing
+  const pipe = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 12, 12), MAT.iron);
+  pipe.position.set(-1.55, 6, -2.85);
+  pipe.castShadow = true;
+  s1.add(pipe);
+
+  for (let i = -14; i <= 14; i++) {
+    const bar = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 1.35, 6), MAT.iron);
+    bar.position.set(i * 0.42, 0.68, -1.6);
+    s1.add(bar);
+  }
+  const railTop = new THREE.Mesh(new THREE.BoxGeometry(13, 0.07, 0.07), MAT.iron);
+  railTop.position.set(0, 1.34, -1.6);
+  s1.add(railTop);
+
+  // Street lamp
+  const lampPost = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.10, 4.2, 10), MAT.iron);
+  lampPost.position.set(-2.3, 2.1, -0.5);
+  s1.add(lampPost);
+  const lampGlow = new THREE.Mesh(new THREE.SphereGeometry(0.18, 12, 12), MAT.glassLit);
+  lampGlow.position.set(-2.3, 4.35, -0.5);
+  s1.add(lampGlow);
+}
+
+// ===========================================================================
+// SCENE 2 (6.20 - 10.90s): 1696 Royal War Room — King William III
+// ===========================================================================
+const s2 = new THREE.Group();
+scene.add(s2);
+const s2State = { king: null, coins: [] };
+{
+  const roomFloor = new THREE.Mesh(new THREE.PlaneGeometry(16, 16), MAT.darkWood);
+  roomFloor.rotation.x = -Math.PI / 2;
+  roomFloor.receiveShadow = true;
+  s2.add(roomFloor);
+
+  const backWall = new THREE.Mesh(new THREE.BoxGeometry(14, 8, 0.4), new THREE.MeshStandardMaterial({ color: 0x3b221a, roughness: 0.9 }));
+  backWall.position.set(0, 4, -3.5);
+  s2.add(backWall);
+
+  // Royal banner
+  const banner = new THREE.Mesh(new THREE.PlaneGeometry(2.2, 3.6), new THREE.MeshStandardMaterial({ color: 0x7d161b, roughness: 0.85 }));
+  banner.position.set(0, 3.4, -3.25);
+  s2.add(banner);
+
+  // War table
+  const tableTop = new THREE.Mesh(new THREE.BoxGeometry(3.2, 0.16, 1.8), MAT.darkWood);
+  tableTop.position.set(0, 1.02, 0);
+  tableTop.castShadow = true; tableTop.receiveShadow = true;
+  s2.add(tableTop);
+  for (const [lx, lz] of [[-1.3, -0.7], [1.3, -0.7], [-1.3, 0.7], [1.3, 0.7]]) {
+    const leg = new THREE.Mesh(new THREE.BoxGeometry(0.14, 1.0, 0.14), MAT.darkWood);
+    leg.position.set(lx, 0.5, lz);
+    s2.add(leg);
+  }
+
+  // 1696 War Map on table
+  const warMap = new THREE.Mesh(
+    new THREE.PlaneGeometry(1.75, 1.25),
+    new THREE.MeshStandardMaterial({ map: parchmentMap, roughness: 0.9 })
+  );
+  warMap.rotation.x = -Math.PI / 2;
+  warMap.position.set(-0.45, 1.11, 0.05);
+  s2.add(warMap);
+
+  // Nearly-empty Treasure Chest on right side of table
+  const chestGroup = new THREE.Group();
+  chestGroup.position.set(0.85, 1.10, 0.0);
+  chestGroup.rotation.y = -0.35;
+  const chestBase = new THREE.Mesh(new THREE.BoxGeometry(0.82, 0.36, 0.52), MAT.oak);
+  chestBase.position.y = 0.18; chestBase.castShadow = true;
+  chestGroup.add(chestBase);
+  const chestHollow = new THREE.Mesh(new THREE.BoxGeometry(0.72, 0.28, 0.42), MAT.darkInterior);
+  chestHollow.position.y = 0.25;
+  chestGroup.add(chestHollow);
+  const chestLid = new THREE.Mesh(new THREE.BoxGeometry(0.82, 0.14, 0.52), MAT.oak);
+  chestLid.position.set(0, 0.52, -0.28);
+  chestLid.rotation.x = -1.1;
+  chestGroup.add(chestLid);
+  // Gold trim
+  const trim = new THREE.Mesh(new THREE.BoxGeometry(0.85, 0.06, 0.55), MAT.gold);
+  trim.position.y = 0.35;
+  chestGroup.add(trim);
+  s2.add(chestGroup);
+
+  // Just 6 lonely gold coins inside chest
+  for (let i = 0; i < 6; i++) {
+    const coin = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.055, 0.018, 14), MAT.gold);
+    coin.position.set(0.72 + (i % 3) * 0.12, 1.38, -0.05 + Math.floor(i / 3) * 0.12);
+    s2.add(coin);
+    s2State.coins.push({ mesh: coin, baseY: 1.38, phase: i * 0.7 });
+  }
+
+  // King William III
+  const king = createCharacter({
+    coatColor: 0x7c141c,
+    vestColor: 0xd4a438,
+    pantsColor: 0x1d1a1a,
+    wig: true,
+    hat: "crown",
+    eyebrowTilt: 0.22,
+    scale: 1.08,
+  });
+  king.root.position.set(-0.25, 0, -1.25);
+  s2.add(king.root);
+  s2State.king = king;
+
+  // Flickering candle on table
+  const candle = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.04, 0.26, 10), MAT.white);
+  candle.position.set(-1.32, 1.23, -0.45);
+  s2.add(candle);
+  const flame = new THREE.Mesh(
+    new THREE.SphereGeometry(0.045, 8, 8),
+    new THREE.MeshBasicMaterial({ color: 0xffd166 })
+  );
+  flame.scale.set(0.7, 1.5, 0.7);
+  flame.position.set(-1.32, 1.40, -0.45);
+  s2.add(flame);
+}
+
+// ===========================================================================
+// SCENE 3 (10.90 - 16.00s): Homeowner Slams Door on Tax Collector
+// ===========================================================================
+const s3 = new THREE.Group();
+scene.add(s3);
+const s3State = { doorPivot: null, collector: null, citizen: null };
+{
+  const ground = new THREE.Mesh(new THREE.PlaneGeometry(24, 24), MAT.cobble);
+  ground.rotation.x = -Math.PI / 2;
+  ground.receiveShadow = true;
+  s3.add(ground);
+
+  // House wall with doorway opening
+  const wallLeft = new THREE.Mesh(new THREE.BoxGeometry(5.0, 6.0, 0.5), MAT.londonBrick);
+  wallLeft.position.set(-3.2, 3.0, -1.2);
+  wallLeft.receiveShadow = true;
+  s3.add(wallLeft);
+
+  const wallRight = new THREE.Mesh(new THREE.BoxGeometry(5.0, 6.0, 0.5), MAT.londonBrick);
+  wallRight.position.set(3.2, 3.0, -1.2);
+  wallRight.receiveShadow = true;
+  s3.add(wallRight);
+
+  const wallTop = new THREE.Mesh(new THREE.BoxGeometry(2.0, 3.4, 0.5), MAT.londonBrick);
+  wallTop.position.set(0, 4.3, -1.2);
+  s3.add(wallTop);
+
+  // Dark room behind door
+  const interiorBox = new THREE.Mesh(new THREE.BoxGeometry(3.0, 3.2, 2.5), MAT.darkInterior);
+  interiorBox.position.set(0, 1.6, -2.6);
+  s3.add(interiorBox);
+
+  // Door stone steps
+  const step = new THREE.Mesh(new THREE.BoxGeometry(2.0, 0.16, 0.9), MAT.stone);
+  step.position.set(0, 0.08, -0.8);
+  step.receiveShadow = true;
+  s3.add(step);
+
+  // Hinged Heavy Oak Door
+  const doorPivot = new THREE.Group();
+  doorPivot.position.set(-0.68, 0.16, -1.05);
+  const doorMesh = new THREE.Mesh(new THREE.BoxGeometry(1.36, 2.42, 0.12), MAT.oak);
+  doorMesh.position.set(0.68, 1.21, 0);
+  doorMesh.castShadow = true; doorMesh.receiveShadow = true;
+  doorPivot.add(doorMesh);
+  // Iron hinges + brass handle
+  for (const hy of [0.55, 1.85]) {
+    const hinge = new THREE.Mesh(new THREE.BoxGeometry(0.65, 0.08, 0.14), MAT.iron);
+    hinge.position.set(0.32, hy, 0);
+    doorPivot.add(hinge);
+  }
+  const knob = new THREE.Mesh(new THREE.SphereGeometry(0.055, 10, 10), MAT.gold);
+  knob.position.set(1.18, 1.12, 0.10);
+  doorPivot.add(knob);
+  s3.add(doorPivot);
+  s3State.doorPivot = doorPivot;
+
+  // Tax Collector (left, tricorn hat + ledger)
+  const collector = createCharacter({
+    coatColor: 0x1b1e24,
+    vestColor: 0x4b3b2c,
+    hat: "tricorn",
+    eyebrowTilt: 0.12,
+  });
+  collector.root.position.set(-0.85, 0, 0.45);
+  collector.root.rotation.y = 0.65;
+  // Ledger book in left hand
+  const ledger = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.34, 0.06), new THREE.MeshStandardMaterial({ color: 0x5c2e1c, roughness: 0.8 }));
+  ledger.position.set(0, -0.26, 0.08);
+  collector.leftArm.elbow.add(ledger);
+  s3.add(collector.root);
+  s3State.collector = collector;
+
+  // Angry Citizen (right, pushing door shut)
+  const citizen = createCharacter({
+    coatColor: 0x5d432c,
+    vestColor: 0x826748,
+    hairColor: 0x2d2015,
+    eyebrowTilt: 0.32,
+  });
+  citizen.root.position.set(0.65, 0.12, -0.45);
+  citizen.root.rotation.y = -0.85;
+  s3.add(citizen.root);
+  s3State.citizen = citizen;
+}
+
+// ===========================================================================
+// SCENE 4 (16.00 - 25.40s): Counting Windows from Street + Floating £ Badges
+// ===========================================================================
+const s4 = new THREE.Group();
+scene.add(s4);
+const s4State = { collector: null, windows: [], badges: [] };
+{
+  const ground = new THREE.Mesh(new THREE.PlaneGeometry(30, 30), MAT.cobble);
+  ground.rotation.x = -Math.PI / 2;
+  ground.receiveShadow = true;
+  s4.add(ground);
+
+  // Tall 3-story Georgian Townhouse
+  const house = new THREE.Mesh(new THREE.BoxGeometry(9.6, 13.5, 2.2), MAT.londonBrick);
+  house.position.set(0, 6.75, -4.5);
+  house.receiveShadow = true;
+  s4.add(house);
+
+  const roof = new THREE.Mesh(new THREE.BoxGeometry(10.0, 0.5, 2.6), MAT.stone);
+  roof.position.set(0, 13.6, -4.4);
+  s4.add(roof);
+
+  // 9 windows (3 rows x 3 cols)
+  const labels = ["+£1", "+£2", "+£3", "+£4", "+£5", "+£6", "+£7", "+£8", "£££!"];
+  let idx = 0;
+  for (let row = 0; row < 3; row++) {
+    for (let col = -1; col <= 1; col++) {
+      const wx = col * 2.55;
+      const wy = 3.0 + row * 3.45;
+      const win = createGeorgianWindow({ bricked: false, width: 1.4, height: 2.15 });
+      win.group.position.set(wx, wy, -3.35);
+      s4.add(win.group);
+      s4State.windows.push(win);
+
+      // Floating tax badge sprite
+      const isLast = idx === 8;
+      const bTex = makeBadgeTexture(
+        labels[idx],
+        isLast ? "#e53935" : "#ffd43b",
+        isLast ? "#ffffff" : "#1d1405",
+        "#ffffff"
+      );
+      const badge = new THREE.Sprite(new THREE.SpriteMaterial({ map: bTex, transparent: true, opacity: 0 }));
+      badge.position.set(wx, wy + 0.2, -2.55);
+      badge.scale.set(1.6, 0.8, 1);
+      s4.add(badge);
+      s4State.badges.push({ sprite: badge, baseY: wy + 0.2, triggerT: 17.5 + idx * 0.72 });
+      idx++;
+    }
+  }
+
+  // Tax Collector on street pointing up at the windows
+  const collector = createCharacter({
+    coatColor: 0x1a1e26,
+    vestColor: 0x4c3a2a,
+    hat: "tricorn",
+    eyebrowTilt: 0.08,
+  });
+  collector.root.position.set(-1.35, 0, 1.4);
+  collector.root.rotation.y = Math.PI - 0.35;
+  s4.add(collector.root);
+  s4State.collector = collector;
+}
+
+// ===========================================================================
+// SCENE 5 (25.40 - 33.30s): Bricklayer Actively Walling Up a Window
+// ===========================================================================
+const s5 = new THREE.Group();
+scene.add(s5);
+const s5State = { mason: null, bricks: [], roomLight: null };
+{
+  // Outer wall with real window cutout (left, right, top, bottom blocks)
+  const wLeft = new THREE.Mesh(new THREE.BoxGeometry(3.6, 8, 0.55), MAT.londonBrick);
+  wLeft.position.set(-2.65, 2.5, 0);
+  s5.add(wLeft);
+  const wRight = new THREE.Mesh(new THREE.BoxGeometry(3.6, 8, 0.55), MAT.londonBrick);
+  wRight.position.set(2.65, 2.5, 0);
+  s5.add(wRight);
+  const wTop = new THREE.Mesh(new THREE.BoxGeometry(2.0, 3.2, 0.55), MAT.londonBrick);
+  wTop.position.set(0, 5.1, 0);
+  s5.add(wTop);
+  const wBot = new THREE.Mesh(new THREE.BoxGeometry(2.0, 1.5, 0.55), MAT.londonBrick);
+  wBot.position.set(0, -0.25, 0);
+  s5.add(wBot);
+
+  // Stone sill & lintel
+  const sill = new THREE.Mesh(new THREE.BoxGeometry(2.1, 0.18, 0.72), MAT.stone);
+  sill.position.set(0, 0.55, 0.08);
+  s5.add(sill);
+  const lintel = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.28, 0.72), MAT.stone);
+  lintel.position.set(0, 3.55, 0.08);
+  s5.add(lintel);
+
+  // Interior room backdrop behind window
+  const roomBack = new THREE.Mesh(new THREE.BoxGeometry(5.5, 6.0, 3.5), MAT.darkInterior);
+  roomBack.position.set(0, 2.2, -2.2);
+  s5.add(roomBack);
+
+  // Bricklayer standing inside the window
+  const mason = createCharacter({
+    coatColor: 0xded3be, // rolled linen shirt
+    vestColor: 0x5c5b34, // olive vest
+    hat: "flatcap",
+    eyebrowTilt: 0.10,
+    scale: 1.05,
+  });
+  mason.root.position.set(0, 0.22, -0.78);
+  // Metal trowel in right hand
+  const trowel = new THREE.Mesh(new THREE.ConeGeometry(0.08, 0.24, 4), MAT.iron);
+  trowel.rotation.x = Math.PI * 0.5;
+  trowel.position.set(0, -0.32, 0.12);
+  mason.rightArm.elbow.add(trowel);
+  s5.add(mason.root);
+  s5State.mason = mason;
+
+  // 28 individual 3D red bricks (7 rows x 4 cols) that animate into place!
+  const rows = 7, cols = 4;
+  const bw = 0.40, bh = 0.36;
+  const startY = 0.84;
+  let bIdx = 0;
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < cols; c++) {
+      const bx = -0.63 + c * 0.42 + (r % 2 === 1 ? 0.06 : -0.06);
+      const by = startY + r * 0.39;
+      const brickGroup = new THREE.Group();
+      const bMesh = new THREE.Mesh(
+        new THREE.BoxGeometry(bw, bh, 0.28),
+        new THREE.MeshStandardMaterial({
+          color: (bIdx % 3 === 0) ? 0xa94228 : (bIdx % 3 === 1 ? 0x973a23 : 0xb34c30),
+          roughness: 0.85,
+        })
+      );
+      bMesh.castShadow = true; bMesh.receiveShadow = true;
+      brickGroup.add(bMesh);
+      // Mortar bed under brick
+      const mort = new THREE.Mesh(new THREE.BoxGeometry(bw + 0.02, 0.04, 0.26), MAT.mortar);
+      mort.position.y = -bh / 2 - 0.015;
+      brickGroup.add(mort);
+
+      brickGroup.position.set(bx, by, 0.02);
+      brickGroup.visible = false;
+      s5.add(brickGroup);
+      s5State.bricks.push({
+        group: brickGroup,
+        targetX: bx,
+        targetY: by,
+        startT: 25.8 + bIdx * 0.23,
+      });
+      bIdx++;
+    }
+  }
+}
+
+// ===========================================================================
+// SCENE 6 (33.30 - 41.30s): Dark Tenement Cutaway + Green Toxic Fumes (Zack D. style!)
+// ===========================================================================
+const s6 = new THREE.Group();
+scene.add(s6);
+const s6State = { p1: null, p2: null, smokeParticles: [], sunRays: [] };
+{
+  // Cutaway building structure (left exterior brick wall + 2 dark interior rooms)
+  const leftWall = new THREE.Mesh(new THREE.BoxGeometry(0.55, 6.2, 2.8), MAT.londonBrick);
+  leftWall.position.set(-1.65, 3.1, 0);
+  leftWall.castShadow = true; leftWall.receiveShadow = true;
+  s6.add(leftWall);
+
+  // Two bricked-up windows on exterior left face
+  for (const wy of [1.65, 4.55]) {
+    const bw = createGeorgianWindow({ bricked: true, width: 1.0, height: 1.65 });
+    bw.group.rotation.y = -Math.PI / 2;
+    bw.group.position.set(-1.95, wy, 0);
+    s6.add(bw.group);
+  }
+
+  // Floors, ceiling, back wall, right wall
+  const backW = new THREE.Mesh(new THREE.BoxGeometry(3.8, 6.2, 0.25), new THREE.MeshStandardMaterial({ color: 0x1c211e, roughness: 0.95 }));
+  backW.position.set(0.25, 3.1, -1.35);
+  s6.add(backW);
+
+  const rightW = new THREE.Mesh(new THREE.BoxGeometry(0.25, 6.2, 2.8), new THREE.MeshStandardMaterial({ color: 0x222624, roughness: 0.95 }));
+  rightW.position.set(2.1, 3.1, 0);
+  s6.add(rightW);
+
+  for (const fy of [0.1, 3.1, 6.1]) {
+    const fl = new THREE.Mesh(new THREE.BoxGeometry(3.9, 0.22, 2.8), MAT.darkWood);
+    fl.position.set(0.25, fy, 0);
+    fl.receiveShadow = true;
+    s6.add(fl);
+  }
+
+  // Golden exterior sunbeam shafts blocked by the brick wall
+  const rayMat = new THREE.MeshBasicMaterial({
+    color: 0xffd578, transparent: true, opacity: 0.16, depthWrite: false, side: THREE.DoubleSide,
+  });
+  for (let i = 0; i < 3; i++) {
+    const ray = new THREE.Mesh(new THREE.PlaneGeometry(3.2, 1.0), rayMat);
+    ray.position.set(-3.4, 4.4 - i * 1.1, 0.1);
+    ray.rotation.z = -0.45;
+    s6.add(ray);
+    s6State.sunRays.push(ray);
+  }
+
+  // Two poor sick residents huddled on upper floor
+  const p1 = createCharacter({
+    coatColor: 0x4a453c,
+    vestColor: 0x36322b,
+    skinMat: MAT.skinPale,
+    eyebrowTilt: -0.28,
+    scale: 0.88,
+  });
+  p1.root.position.set(0.15, 3.22, -0.15);
+  p1.root.rotation.y = 0.25;
+  s6.add(p1.root);
+  s6State.p1 = p1;
+
+  const p2 = createCharacter({
+    coatColor: 0x3b3d39,
+    vestColor: 0x2c2e2b,
+    skinMat: MAT.skinPale,
+    eyebrowTilt: -0.25,
+    scale: 0.85,
+  });
+  p2.root.position.set(0.95, 3.22, -0.25);
+  p2.root.rotation.y = -0.35;
+  s6.add(p2.root);
+  s6State.p2 = p2;
+
+  // 75 Glowing Green Toxic Typhus & Cholera Miasma Particles!
+  const rng = mulberry32(606);
+  for (let i = 0; i < 75; i++) {
+    const mat = new THREE.SpriteMaterial({
+      map: greenSmokeTex,
+      transparent: true,
+      opacity: 0.0,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    });
+    const sp = new THREE.Sprite(mat);
+    const floorBase = (i < 48) ? 3.25 : 0.35;
+    const baseX = -1.1 + rng() * 2.8;
+    const baseZ = -0.95 + rng() * 1.65;
+    const speed = 0.32 + rng() * 0.45;
+    const size = 0.55 + rng() * 1.15;
+    sp.scale.set(size, size, 1);
+    s6.add(sp);
+    s6State.smokeParticles.push({
+      sprite: sp, baseX, floorBase, baseZ, speed, phase: rng() * 10, size,
+    });
+  }
+}
+
+// ===========================================================================
+// SCENE 7 (41.30 - 47.90s): Doctors Protest 1851 -> Sledgehammer Smashes Bricks!
+// ===========================================================================
+const s7 = new THREE.Group();
+scene.add(s7);
+const s7State = {
+  protestGroup: null,
+  smashGroup: null,
+  doc1: null,
+  doc2: null,
+  stampSprite: null,
+  hammerPivot: null,
+  debris: [],
+  dust: [],
+  sunFlood: null,
+};
+{
+  // Part A (41.3 - 44.6s): Doctors protesting + 1851 repeal decree
+  const pg = new THREE.Group();
+  s7.add(pg);
+  s7State.protestGroup = pg;
+
+  const pGround = new THREE.Mesh(new THREE.PlaneGeometry(24, 24), MAT.cobble);
+  pGround.rotation.x = -Math.PI / 2;
+  pGround.receiveShadow = true;
+  pg.add(pGround);
+
+  // Parliament columns backdrop
+  const pBack = new THREE.Mesh(new THREE.BoxGeometry(12, 8, 1), MAT.stone);
+  pBack.position.set(0, 4, -3.5);
+  pg.add(pBack);
+  for (const cx of [-3.2, -1.2, 1.2, 3.2]) {
+    const col = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.32, 7.5, 14), MAT.stone);
+    col.position.set(cx, 3.75, -2.85);
+    col.castShadow = true;
+    pg.add(col);
+  }
+
+  // Two Victorian doctors in top hats
+  const doc1 = createCharacter({ coatColor: 0x181c22, vestColor: 0x353b45, hat: "tophat", eyebrowTilt: 0.22 });
+  doc1.root.position.set(-0.75, 0, -0.4);
+  doc1.root.rotation.y = 0.25;
+  pg.add(doc1.root);
+  s7State.doc1 = doc1;
+
+  const doc2 = createCharacter({ coatColor: 0x1d232b, vestColor: 0x454d59, hat: "tophat", eyebrowTilt: 0.20 });
+  doc2.root.position.set(0.75, 0, -0.5);
+  doc2.root.rotation.y = -0.25;
+  pg.add(doc2.root);
+  s7State.doc2 = doc2;
+
+  // Floating 1851 REPEALED badge
+  const stampTex = makeBadgeTexture("1851 HAPUS!", "#d32f2f", "#ffffff", "#ffd54f");
+  const stamp = new THREE.Sprite(new THREE.SpriteMaterial({ map: stampTex, transparent: true, opacity: 0 }));
+  stamp.position.set(0, 2.55, 0.5);
+  stamp.scale.set(2.5, 1.25, 1);
+  pg.add(stamp);
+  s7State.stampSprite = stamp;
+
+  // Part B (44.6 - 47.9s): Sledgehammer SMASHES bricked window!
+  const sg = new THREE.Group();
+  sg.visible = false;
+  s7.add(sg);
+  s7State.smashGroup = sg;
+
+  // Window frame wall
+  const swL = new THREE.Mesh(new THREE.BoxGeometry(3.6, 8, 0.55), MAT.londonBrick);
+  swL.position.set(-2.6, 2.5, 0); sg.add(swL);
+  const swR = new THREE.Mesh(new THREE.BoxGeometry(3.6, 8, 0.55), MAT.londonBrick);
+  swR.position.set(2.6, 2.5, 0); sg.add(swR);
+  const swT = new THREE.Mesh(new THREE.BoxGeometry(2.0, 3.2, 0.55), MAT.londonBrick);
+  swT.position.set(0, 5.1, 0); sg.add(swT);
+  const swB = new THREE.Mesh(new THREE.BoxGeometry(2.0, 1.5, 0.55), MAT.londonBrick);
+  swB.position.set(0, -0.25, 0); sg.add(swB);
+
+  const sSill = new THREE.Mesh(new THREE.BoxGeometry(2.1, 0.18, 0.72), MAT.stone);
+  sSill.position.set(0, 0.55, 0.08); sg.add(sSill);
+  const sLint = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.28, 0.72), MAT.stone);
+  sLint.position.set(0, 3.55, 0.08); sg.add(sLint);
+
+  // Golden sunlight plane behind the shattered bricks
+  const sunFlood = new THREE.Mesh(
+    new THREE.PlaneGeometry(2.2, 3.4),
+    new THREE.MeshBasicMaterial({ color: 0xfff0b5, transparent: true, opacity: 0.95 })
+  );
+  sunFlood.position.set(0, 2.05, -0.65);
+  sg.add(sunFlood);
+  s7State.sunFlood = sunFlood;
+
+  // 28 Physics Debris Bricks
+  const rng = mulberry32(707);
+  for (let r = 0; r < 7; r++) {
+    for (let c = 0; c < 4; c++) {
+      const bx = -0.60 + c * 0.40;
+      const by = 0.85 + r * 0.38;
+      const mesh = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.34, 0.26), MAT.singleBrick);
+      mesh.position.set(bx, by, 0.0);
+      mesh.castShadow = true;
+      sg.add(mesh);
+      const distCenter = Math.hypot(bx, by - 2.0);
+      const blast = Math.max(0.4, 1.6 - distCenter * 0.55);
+      s7State.debris.push({
+        mesh,
+        x0: bx, y0: by, z0: 0,
+        vx: (bx * 2.8 + (rng() - 0.5) * 2.2) * blast,
+        vy: (1.5 + (by - 1.5) * 1.4 + rng() * 2.5) * blast,
+        vz: (4.2 + rng() * 4.5) * blast,
+        rx: (rng() - 0.5) * 11,
+        ry: (rng() - 0.5) * 11,
+        rz: (rng() - 0.5) * 11,
+      });
+    }
+  }
+
+  // Dust cloud sprites on smash
+  for (let i = 0; i < 24; i++) {
+    const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: dustSmokeTex, transparent: true, opacity: 0, depthWrite: false }));
+    sp.scale.set(1.2, 1.2, 1);
+    sg.add(sp);
+    s7State.dust.push({
+      sprite: sp,
+      vx: (rng() - 0.5) * 3.8,
+      vy: (rng() - 0.2) * 2.8,
+      vz: 1.5 + rng() * 2.5,
+    });
+  }
+
+  // Sledgehammer
+  const hammerPivot = new THREE.Group();
+  hammerPivot.position.set(1.3, 1.4, 1.55);
+  const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.05, 1.75, 10), MAT.oak);
+  handle.position.set(0, 0.75, 0);
+  hammerPivot.add(handle);
+  const head = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.26, 0.52), MAT.iron);
+  head.position.set(0, 1.62, 0);
+  hammerPivot.add(head);
+  sg.add(hammerPivot);
+  s7State.hammerPivot = hammerPivot;
+}
+
+// ===========================================================================
+// SCENE 8 (47.90 - 55.15s): Modern Sunlit London Street Heritage Pan
+// ===========================================================================
+const s8 = new THREE.Group();
+scene.add(s8);
+{
+  const ground = new THREE.Mesh(new THREE.PlaneGeometry(50, 26), MAT.cobble);
+  ground.rotation.x = -Math.PI / 2;
+  ground.receiveShadow = true;
+  s8.add(ground);
+
+  // Row of 4 Georgian townhouses along the street
+  for (let h = 0; h < 4; h++) {
+    const hx = -10.5 + h * 7.0;
+    const facade = new THREE.Mesh(new THREE.BoxGeometry(6.8, 12.5, 2.0), MAT.londonBrick);
+    facade.position.set(hx, 6.25, -4.5);
+    facade.receiveShadow = true;
+    s8.add(facade);
+    const corn = new THREE.Mesh(new THREE.BoxGeometry(7.0, 0.4, 2.3), MAT.stone);
+    corn.position.set(hx, 12.5, -4.4);
+    s8.add(corn);
+
+    for (let row = 0; row < 2; row++) {
+      for (const col of [-1.7, 1.7]) {
+        const isBricked = (row === 0 && col > 0) || (row === 1 && h % 2 === 0 && col < 0);
+        const w = createGeorgianWindow({ bricked: isBricked, width: 1.35, height: 2.25 });
+        w.group.position.set(hx + col, 3.6 + row * 4.0, -3.45);
+        s8.add(w.group);
+      }
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Zack D. Films-style Subtitles (1-3 words, clean bold white + shadow)
+// ---------------------------------------------------------------------------
+const SUBS = [
+  [0.00, 1.05, "Pernah lihat"],
+  [1.05, 2.15, "gedung tua di Inggris"],
+  [2.15, 3.25, "yang punya bingkai"],
+  [3.25, 4.05, "jendela rapi,"],
+  [4.05, 4.95, "tapi isinya"],
+  [4.95, 6.15, "tembok bata tertutup rapat?"],
+
+  [6.20, 7.95, "Tahun 1696,"],
+  [7.95, 9.25, "Raja William Ketiga"],
+  [9.25, 10.85, "butuh dana perang besar,"],
+
+  [10.90, 12.45, "sementara warga menolak keras"],
+  [12.45, 14.20, "kalau harta pribadi mereka"],
+  [14.20, 15.90, "diintip petugas pajak."],
+
+  [16.00, 18.15, "Pemerintah akhirnya menghitung"],
+  [18.15, 19.45, "kekayaan seseorang"],
+  [19.45, 20.65, "langsung dari jalanan"],
+  [20.65, 22.40, "lewat jumlah jendela rumahnya."],
+  [22.40, 23.85, "Makin banyak jendela,"],
+  [23.85, 25.35, "makin mahal pajaknya."],
+
+  [25.45, 26.95, "Bukannya membayar,"],
+  [26.95, 28.90, "pemilik rumah dan tuan tanah"],
+  [28.90, 30.65, "justru menyuruh tukang"],
+  [30.65, 32.10, "menembok mati jendela mereka"],
+  [32.10, 33.30, "demi memangkas tagihan."],
+
+  [33.35, 35.60, "Akibatnya, rumah susun warga miskin"],
+  [35.60, 37.30, "jadi gelap dan pengap"],
+  [37.30, 38.55, "tanpa udara segar,"],
+  [38.55, 40.00, "sampai memperparah"],
+  [40.00, 41.25, "wabah tifus serta kolera."],
+
+  [41.30, 43.35, "Setelah diprotes para dokter"],
+  [43.35, 44.60, "selama 155 tahun,"],
+  [44.60, 46.25, "pajak ini dihapus"],
+  [46.25, 47.85, "pada 1851,"],
+
+  [47.90, 49.85, "menyisakan ratusan jendela bata"],
+  [49.85, 51.85, "di London sampai hari ini."],
+  [51.90, 53.30, "Subscribe"],
+  [53.30, 55.15, "buat fakta sejarah unik lainnya."],
+];
+
+function drawHUD(t, flashAlpha) {
+  hudCtx.clearRect(0, 0, W, H);
+
+  // Subtle cinematic vignette
+  const vig = hudCtx.createRadialGradient(W * 0.5, H * 0.48, W * 0.34, W * 0.5, H * 0.5, H * 0.68);
+  vig.addColorStop(0, "rgba(0,0,0,0)");
+  vig.addColorStop(1, "rgba(0,0,0,0.42)");
+  hudCtx.fillStyle = vig;
+  hudCtx.fillRect(0, 0, W, H);
+
+  // Impact white flash (e.g. hammer smash at 45.1s)
+  if (flashAlpha > 0.001) {
+    hudCtx.fillStyle = `rgba(255,248,220,${flashAlpha.toFixed(3)})`;
+    hudCtx.fillRect(0, 0, W, H);
+  }
+
+  // Subscribe animated CTA pill at 51.9s+
+  if (t >= 51.90) {
+    const age = t - 51.90;
+    const pop = age < 0.25 ? easeOutBack(age / 0.25) : 1.0 + 0.03 * Math.sin(age * 7.0);
+    hudCtx.save();
+    hudCtx.translate(W / 2, 1290);
+    hudCtx.scale(pop, pop);
+    hudCtx.fillStyle = "#e52d27";
+    hudCtx.shadowColor = "rgba(0,0,0,0.55)";
+    hudCtx.shadowBlur = 24;
+    hudCtx.beginPath();
+    hudCtx.roundRect(-210, -52, 420, 104, 52);
+    hudCtx.fill();
+    hudCtx.shadowBlur = 0;
+    hudCtx.fillStyle = "#ffffff";
+    hudCtx.font = "900 48px 'Noto Sans', 'DejaVu Sans', Arial, sans-serif";
+    hudCtx.textAlign = "center";
+    hudCtx.textBaseline = "middle";
+    hudCtx.fillText("▶  SUBSCRIBE", 0, 2);
+    hudCtx.restore();
+  }
+
+  // Zack D. Films-style clean bold white subtitles (no dark box)
+  let active = null;
+  for (const s of SUBS) {
+    if (t >= s[0] && t < s[1]) { active = s; break; }
+  }
+  if (!active) return;
+
+  const age = t - active[0];
+  const scale = age < 0.07 ? lerp(1.09, 1.0, age / 0.07) : 1.0;
+  const text = active[2];
+
+  // Auto wrap into max 2 lines if wider than 880px
+  hudCtx.save();
+  hudCtx.translate(W / 2, 1485);
+  hudCtx.scale(scale, scale);
+  hudCtx.font = "900 68px 'Noto Sans', 'DejaVu Sans', Arial, sans-serif";
+  hudCtx.textAlign = "center";
+  hudCtx.textBaseline = "middle";
+
+  const words = text.split(" ");
+  const lines = [];
+  let cur = "";
+  for (const w of words) {
+    const cand = cur ? `${cur} ${w}` : w;
+    if (hudCtx.measureText(cand).width > 880 && cur) {
+      lines.push(cur);
+      cur = w;
+    } else {
+      cur = cand;
+    }
+  }
+  if (cur) lines.push(cur);
+
+  const lineH = 82;
+  const startY = -((lines.length - 1) * lineH) / 2;
+
+  for (let i = 0; i < lines.length; i++) {
+    const ly = startY + i * lineH;
+    // Soft drop shadow
+    hudCtx.shadowColor = "rgba(0,0,0,0.88)";
+    hudCtx.shadowBlur = 16;
+    hudCtx.shadowOffsetX = 0;
+    hudCtx.shadowOffsetY = 6;
+    hudCtx.lineWidth = 14;
+    hudCtx.lineJoin = "round";
+    hudCtx.strokeStyle = "rgba(0,0,0,0.92)";
+    hudCtx.strokeText(lines[i], 0, ly);
+
+    hudCtx.shadowBlur = 0;
+    hudCtx.fillStyle = "#ffffff";
+    hudCtx.fillText(lines[i], 0, ly);
+  }
+  hudCtx.restore();
+}
+
+// ---------------------------------------------------------------------------
+// Master Timeline Update (called deterministically for every frame)
+// ---------------------------------------------------------------------------
+function updateScene(t) {
+  // Hide all scenes first
+  s1.visible = s2.visible = s3.visible = s4.visible = false;
+  s5.visible = s6.visible = s7.visible = s8.visible = false;
+
+  let flashAlpha = 0;
+  let shakeX = 0, shakeY = 0;
+
+  // SCENE 1: 0.00 - 6.20s
+  if (t < 6.20) {
+    s1.visible = true;
+    scene.background = new THREE.Color(0x95b8d8);
+    scene.fog = new THREE.FogExp2(0x95b8d8, 0.018);
+    hemiLight.color.setHex(0xffe8c6);
+    hemiLight.intensity = 0.95;
+    sunLight.color.setHex(0xffd79e);
+    sunLight.intensity = 2.4;
+    sunLight.position.set(10, 12, 9);
+    accentLight.intensity = 0;
+
+    const p = smoothstep(0.0, 6.20, t);
+    camera.position.set(
+      lerp(-2.2, 0.0, p),
+      lerp(2.7, 4.45, p),
+      lerp(7.8, 1.55, p)
+    );
+    camera.lookAt(0, lerp(4.0, 4.45, p), -3.0);
+  }
+
+  // SCENE 2: 6.20 - 10.90s (1696 King William III War Room)
+  else if (t < 10.90) {
+    s2.visible = true;
+    const lt = t - 6.20;
+    scene.background = new THREE.Color(0x16100c);
+    scene.fog = new THREE.FogExp2(0x16100c, 0.055);
+    hemiLight.color.setHex(0xffe0b0);
+    hemiLight.intensity = 0.55;
+    sunLight.color.setHex(0xffb866);
+    sunLight.intensity = 1.65;
+    sunLight.position.set(3, 6, 4);
+    accentLight.color.setHex(0xffaa33);
+    accentLight.intensity = 3.2 + Math.sin(t * 24) * 0.35;
+    accentLight.position.set(-1.2, 1.8, -0.3);
+
+    const k = s2State.king;
+    k.upper.position.y = 0.80 + Math.sin(lt * 3.0) * 0.015;
+    k.headGroup.rotation.y = Math.sin(lt * 1.4) * 0.14;
+    k.leftArm.shoulder.rotation.x = -0.65;
+    k.leftArm.elbow.rotation.x = -0.4;
+
+    // Dramatic table slam at lt = 2.4s (t = 8.6s)
+    const slam = smoothstep(1.9, 2.35, lt) - smoothstep(2.35, 2.55, lt);
+    const postSlam = smoothstep(2.45, 2.55, lt);
+    k.rightArm.shoulder.rotation.x = lerp(-0.5, -1.65, slam) + postSlam * 0.15;
+    k.rightArm.elbow.rotation.x = -0.5;
+
+    if (lt >= 2.48 && lt < 2.95) {
+      const d = 1 - (lt - 2.48) / 0.47;
+      shakeX = Math.sin(lt * 70) * 0.08 * d;
+      shakeY = Math.cos(lt * 58) * 0.06 * d;
+    }
+    // Coins bounce on slam
+    for (const c of s2State.coins) {
+      const bounce = (lt >= 2.48 && lt < 3.1)
+        ? Math.abs(Math.sin((lt - 2.48) * 14 + c.phase)) * 0.10 * (1 - (lt - 2.48) / 0.62)
+        : 0;
+      c.mesh.position.y = c.baseY + bounce;
+    }
+
+    const p = smoothstep(0, 4.7, lt);
+    camera.position.set(lerp(-1.4, 1.25, p), lerp(2.15, 1.95, p), lerp(3.4, 2.35, p));
+    camera.lookAt(lerp(-0.1, 0.35, p), 1.45, -0.45);
+  }
+
+  // SCENE 3: 10.90 - 16.00s (Door Slammed on Tax Collector)
+  else if (t < 16.00) {
+    s3.visible = true;
+    const lt = t - 10.90;
+    scene.background = new THREE.Color(0x88a4bc);
+    scene.fog = new THREE.FogExp2(0x88a4bc, 0.025);
+    hemiLight.color.setHex(0xe8eef5);
+    hemiLight.intensity = 0.9;
+    sunLight.color.setHex(0xffe4bc);
+    sunLight.intensity = 2.1;
+    sunLight.position.set(6, 10, 8);
+    accentLight.intensity = 0;
+
+    // Door starts ajar (-1.15 rad) then SLAMS shut at lt = 1.9s -> 2.15s!
+    const slamProg = smoothstep(1.80, 2.12, lt);
+    s3State.doorPivot.rotation.y = lerp(-1.18, 0.0, slamProg);
+
+    // Citizen lunges forward to push door
+    s3State.citizen.leftArm.shoulder.rotation.x = lerp(-0.9, -1.45, slamProg);
+    s3State.citizen.rightArm.shoulder.rotation.x = lerp(-0.9, -1.45, slamProg);
+    s3State.citizen.root.position.x = lerp(0.70, 0.35, slamProg);
+
+    // Collector leans in then recoils backward!
+    const recoil = smoothstep(2.05, 2.55, lt);
+    s3State.collector.root.position.x = lerp(-0.65, -1.25, recoil);
+    s3State.collector.upper.rotation.x = lerp(0.18, -0.22, recoil);
+    s3State.collector.rightArm.shoulder.rotation.x = lerp(-0.7, -1.2, recoil);
+
+    if (lt >= 2.08 && lt < 2.65) {
+      const d = 1 - (lt - 2.08) / 0.57;
+      shakeX = Math.sin(lt * 85) * 0.14 * d;
+      shakeY = Math.cos(lt * 72) * 0.11 * d;
+    }
+
+    const p = smoothstep(0, 5.1, lt);
+    camera.position.set(lerp(-0.4, 0.35, p), lerp(1.65, 1.55, p), lerp(4.2, 3.3, p));
+    camera.lookAt(-0.15, 1.35, -0.4);
+  }
+
+  // SCENE 4: 16.00 - 25.40s (Counting Windows + Floating Tax Badges)
+  else if (t < 25.40) {
+    s4.visible = true;
+    const lt = t - 16.00;
+    scene.background = new THREE.Color(0x9ab8d4);
+    scene.fog = new THREE.FogExp2(0x9ab8d4, 0.015);
+    hemiLight.intensity = 0.95;
+    sunLight.color.setHex(0xffe4b8);
+    sunLight.intensity = 2.2;
+    sunLight.position.set(9, 14, 9);
+    accentLight.intensity = 0;
+
+    // Collector points up toward the windows
+    s4State.collector.headGroup.rotation.x = -0.35 - 0.15 * smoothstep(0, 8, lt);
+    s4State.collector.rightArm.shoulder.rotation.x = -2.1 - Math.sin(lt * 3.5) * 0.15;
+    s4State.collector.rightArm.shoulder.rotation.z = -0.25;
+
+    // Pop badges one by one
+    for (let i = 0; i < s4State.badges.length; i++) {
+      const b = s4State.badges[i];
+      if (t >= b.triggerT) {
+        const age = t - b.triggerT;
+        const pop = age < 0.25 ? easeOutBack(age / 0.25) : 1.0;
+        b.sprite.material.opacity = clamp(age / 0.15, 0, 1);
+        b.sprite.position.y = b.baseY + Math.min(age * 0.35, 0.55);
+        b.sprite.scale.set(1.65 * pop, 0.82 * pop, 1);
+        s4State.windows[i].paneMesh.material.emissiveIntensity = 1.15;
+      } else {
+        b.sprite.material.opacity = 0;
+        s4State.windows[i].paneMesh.material.emissiveIntensity = 0.25;
+      }
+    }
+
+    const p = smoothstep(0, 9.4, lt);
+    camera.position.set(lerp(-1.9, 0.4, p), lerp(2.2, 6.8, p), lerp(6.2, 7.6, p));
+    camera.lookAt(0, lerp(3.4, 7.4, p), -3.5);
+  }
+
+  // SCENE 5: 25.40 - 33.30s (Bricklayer Walling Up Window Brick-by-Brick)
+  else if (t < 33.30) {
+    s5.visible = true;
+    const lt = t - 25.40;
+    scene.background = new THREE.Color(0x8aa2b5);
+    scene.fog = new THREE.FogExp2(0x8aa2b5, 0.02);
+    const dim = smoothstep(0, 7.2, lt);
+    hemiLight.intensity = lerp(0.95, 0.52, dim);
+    sunLight.color.setHex(0xffdfb0);
+    sunLight.intensity = lerp(2.3, 1.35, dim);
+    sunLight.position.set(5, 8, 7);
+    accentLight.intensity = 0;
+
+    // Mason arm animates laying bricks
+    const m = s5State.mason;
+    m.rightArm.shoulder.rotation.x = -1.05 + Math.sin(lt * 9.0) * 0.28;
+    m.leftArm.shoulder.rotation.x = -0.95 + Math.cos(lt * 9.0) * 0.22;
+    m.headGroup.rotation.x = 0.18 - dim * 0.25;
+
+    for (const b of s5State.bricks) {
+      if (t >= b.startT) {
+        b.group.visible = true;
+        const p = smoothstep(0, 0.22, t - b.startT);
+        b.group.position.y = lerp(b.targetY + 0.35, b.targetY, p);
+        b.group.position.z = lerp(-0.35, 0.02, p);
+      } else {
+        b.group.visible = false;
+      }
+    }
+
+    const p = smoothstep(0, 7.9, lt);
+    camera.position.set(lerp(0.35, 0.0, p), lerp(2.05, 2.15, p), lerp(4.1, 3.05, p));
+    camera.lookAt(0, 2.05, 0);
+  }
+
+  // SCENE 6: 33.30 - 41.30s (Dark Tenement Cutaway + Swirling Green Toxic Miasma!)
+  else if (t < 41.30) {
+    s6.visible = true;
+    const lt = t - 33.30;
+    scene.background = new THREE.Color(0x161b20);
+    scene.fog = new THREE.FogExp2(0x161b20, 0.04);
+    hemiLight.color.setHex(0x4a5e52);
+    hemiLight.intensity = 0.55;
+    sunLight.color.setHex(0xffd27a);
+    sunLight.intensity = 1.9;
+    sunLight.position.set(-8, 6, 2); // sunlit ONLY on outside brick wall!
+    // Eerie green interior glow for typhus/cholera miasma
+    accentLight.color.setHex(0x70ff66);
+    accentLight.intensity = 2.2 * smoothstep(0.5, 4.5, lt);
+    accentLight.position.set(0.5, 4.2, 0.4);
+
+    // Sick residents shivering & coughing
+    const cough1 = Math.sin(lt * 7.5) * 0.08;
+    s6State.p1.upper.rotation.x = 0.28 + cough1;
+    s6State.p1.rightArm.shoulder.rotation.x = -1.35;
+    s6State.p1.rightArm.elbow.rotation.x = -0.7;
+    s6State.p2.upper.rotation.x = 0.24 - cough1 * 0.8;
+    s6State.p2.leftArm.shoulder.rotation.x = -1.25;
+
+    // Swirling rising green toxic fumes
+    const fumeIntensity = smoothstep(0.3, 3.2, lt);
+    for (const sp of s6State.smokeParticles) {
+      const cycle = ((lt * sp.speed + sp.phase) % 2.6) / 2.6;
+      sp.sprite.position.set(
+        sp.baseX + Math.sin(lt * 1.8 + sp.phase) * 0.35,
+        sp.floorBase + cycle * 2.45,
+        sp.baseZ + Math.cos(lt * 1.5 + sp.phase) * 0.25
+      );
+      const fade = Math.sin(cycle * Math.PI);
+      sp.sprite.material.opacity = fade * 0.52 * fumeIntensity;
+      const sc = sp.size * (0.7 + cycle * 0.85);
+      sp.sprite.scale.set(sc, sc, 1);
+    }
+
+    // Camera starts wide on cutaway, then pushes in dramatically to the sick residents & green fumes!
+    const p = smoothstep(0, 8.0, lt);
+    camera.position.set(lerp(-1.3, 0.55, p), lerp(3.4, 4.35, p), lerp(9.2, 3.6, p));
+    camera.lookAt(lerp(0.0, 0.5, p), lerp(3.2, 4.25, p), -0.15);
+  }
+
+  // SCENE 7: 41.30 - 47.90s (1851 Doctors Protest -> Sledgehammer Smashes Brick Window!)
+  else if (t < 47.90) {
+    s7.visible = true;
+    const lt = t - 41.30;
+
+    if (t < 44.60) {
+      // Part A: Doctors Protest + 1851 Stamp
+      s7State.protestGroup.visible = true;
+      s7State.smashGroup.visible = false;
+      scene.background = new THREE.Color(0x9bb2c7);
+      scene.fog = new THREE.FogExp2(0x9bb2c7, 0.02);
+      hemiLight.color.setHex(0xeaf0f6);
+      hemiLight.intensity = 0.95;
+      sunLight.color.setHex(0xffe7c2);
+      sunLight.intensity = 2.0;
+      sunLight.position.set(6, 11, 7);
+      accentLight.intensity = 0;
+
+      s7State.doc1.rightArm.shoulder.rotation.x = -1.6 + Math.sin(lt * 8) * 0.25;
+      s7State.doc2.leftArm.shoulder.rotation.x = -1.5 + Math.cos(lt * 8) * 0.25;
+
+      // 1851 HAPUS! stamp slams in at t = 43.3s
+      if (t >= 43.25) {
+        const age = t - 43.25;
+        const sc = age < 0.18 ? lerp(2.2, 1.0, smoothstep(0, 0.18, age)) : 1.0;
+        s7State.stampSprite.material.opacity = clamp(age / 0.1, 0, 1);
+        s7State.stampSprite.scale.set(2.55 * sc, 1.28 * sc, 1);
+        if (age < 0.35) {
+          const d = 1 - age / 0.35;
+          shakeX = Math.sin(age * 90) * 0.10 * d;
+          shakeY = Math.cos(age * 75) * 0.08 * d;
+        }
+      } else {
+        s7State.stampSprite.material.opacity = 0;
+      }
+
+      const p = smoothstep(0, 3.3, lt);
+      camera.position.set(lerp(-0.5, 0.3, p), 1.7, lerp(4.8, 3.7, p));
+      camera.lookAt(0, 1.55, -0.5);
+    } else {
+      // Part B: SLEDGEHAMMER SMASHES BRICKED WINDOW! (impact at t = 45.10s)
+      s7State.protestGroup.visible = false;
+      s7State.smashGroup.visible = true;
+      const st = t - 44.60; // 0 .. 3.3s
+      const impactT = 0.50; // t = 45.10s
+
+      scene.background = new THREE.Color(0xffe4a8);
+      scene.fog = new THREE.FogExp2(0xffe4a8, 0.015);
+      hemiLight.color.setHex(0xfff1d0);
+      hemiLight.intensity = 1.05;
+      sunLight.color.setHex(0xffe099);
+      sunLight.intensity = 2.6;
+      sunLight.position.set(3, 7, 8);
+      accentLight.color.setHex(0xfff2b0);
+      accentLight.intensity = st >= impactT ? 6.0 : 0.0;
+      accentLight.position.set(0, 2.0, -0.2);
+
+      // Sledgehammer swing
+      if (st < impactT) {
+        const w = smoothstep(0, impactT, st);
+        s7State.hammerPivot.rotation.z = lerp(-0.9, 0.92, w);
+        s7State.hammerPivot.rotation.x = lerp(0.15, -0.65, w);
+      } else {
+        const after = clamp((st - impactT) / 0.6, 0, 1);
+        s7State.hammerPivot.rotation.z = lerp(0.92, 1.35, after);
+        s7State.hammerPivot.rotation.x = lerp(-0.65, -0.25, after);
+      }
+
+      // Physics brick debris explosion!
+      const dt = Math.max(0, st - impactT);
+      for (const d of s7State.debris) {
+        if (dt === 0) {
+          d.mesh.position.set(d.x0, d.y0, d.z0);
+          d.mesh.rotation.set(0, 0, 0);
+        } else {
+          d.mesh.position.set(
+            d.x0 + d.vx * dt,
+            d.y0 + d.vy * dt - 4.9 * dt * dt,
+            d.z0 + d.vz * dt
+          );
+          d.mesh.rotation.set(d.rx * dt, d.ry * dt, d.rz * dt);
+        }
+      }
+
+      // Dust burst
+      for (const du of s7State.dust) {
+        if (dt > 0 && dt < 2.2) {
+          du.sprite.position.set(du.vx * dt, 2.0 + du.vy * dt, du.vz * dt);
+          const sc = 0.8 + dt * 2.1;
+          du.sprite.scale.set(sc, sc, 1);
+          du.sprite.material.opacity = Math.max(0, 0.55 * (1 - dt / 2.2));
+        } else {
+          du.sprite.material.opacity = 0;
+        }
+      }
+
+      // Impact flash & heavy shake
+      if (dt > 0 && dt < 0.45) {
+        flashAlpha = 0.65 * (1 - dt / 0.45);
+        const decay = 1 - dt / 0.45;
+        shakeX = Math.sin(dt * 110) * 0.22 * decay;
+        shakeY = Math.cos(dt * 95) * 0.18 * decay;
+      }
+
+      camera.position.set(0.15, 2.05, lerp(4.2, 3.35, smoothstep(0, 3.0, st)));
+      camera.lookAt(0, 2.05, 0);
+    }
+  }
+
+  // SCENE 8: 47.90 - 55.15s (Modern Sunlit London Street Heritage Pan)
+  else {
+    s8.visible = true;
+    const lt = t - 47.90;
+    scene.background = new THREE.Color(0xd8a878);
+    scene.fog = new THREE.FogExp2(0xd8a878, 0.016);
+    hemiLight.color.setHex(0xffdfc0);
+    hemiLight.intensity = 1.0;
+    sunLight.color.setHex(0xffc97a);
+    sunLight.intensity = 2.5;
+    sunLight.position.set(14, 10, 8);
+    accentLight.intensity = 0;
+
+    const p = smoothstep(0, 7.25, lt);
+    camera.position.set(lerp(-7.5, 6.2, p), lerp(3.4, 5.2, p), lerp(5.4, 6.6, p));
+    camera.lookAt(lerp(-6.0, 7.0, p), lerp(4.2, 5.5, p), -3.5);
+  }
+
+  camera.position.x += shakeX;
+  camera.position.y += shakeY;
+  renderer.render(scene, camera);
+  drawHUD(t, flashAlpha);
+}
+
+// Expose deterministic frame-stepping API for Playwright
+window.setTime = (t) => {
+  updateScene(t);
+};
+window.renderReady = true;
+updateScene(0);
+</script>
+</body>
+</html>

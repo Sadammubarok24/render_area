@@ -1,4 +1,4 @@
-name: Render YouTube Shorts (9:16)
+name: Render 3D Animated YouTube Shorts (9:16)
 
 on:
   workflow_dispatch:
@@ -6,8 +6,10 @@ on:
     branches:
       - main
     paths:
-      - 'render_short.py'
-      - 'scenes/**'
+      - 'scene.html'
+      - 'render_3d.mjs'
+      - 'build_audio.py'
+      - 'package.json'
       - 'voiceover.mp3'
       - '.github/workflows/render-shorts.yml'
 
@@ -15,8 +17,9 @@ permissions:
   contents: read
 
 jobs:
-  render:
+  render-3d:
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     steps:
       - name: Checkout repository (SHA-256 compatible)
         run: |
@@ -25,31 +28,45 @@ jobs:
             "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git" .
           ls -la
 
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
           python-version: '3.12'
 
-      - name: Install FFmpeg, fonts, and Pillow
+      - name: Install FFmpeg and Noto Bold fonts
         run: |
           sudo apt-get update
           sudo apt-get install -y ffmpeg fonts-noto-core
-          pip install --no-cache-dir pillow
 
-      - name: Verify assets and environment
-        run: python3 render_short.py --check
+      - name: Install Three.js and Playwright Chromium
+        run: |
+          npm install --no-audit --no-fund
+          npx playwright install --with-deps chromium
 
-      - name: Render 9:16 Shorts video
-        run: python3 render_short.py
+      - name: Synthesize BGM & SFX audio mix
+        run: python3 build_audio.py
 
-      - name: Verify output MP4
+      - name: Verify 3D WebGL scene and render preview keyframes
+        run: node render_3d.mjs --check
+
+      - name: Render 3D animated 9:16 Shorts video (1080x1920 @ 30fps)
+        run: node render_3d.mjs
+
+      - name: Verify rendered MP4
         run: |
           ls -lh pajak_jendela_1696_shorts.mp4
           ffprobe -v error -show_entries format=duration,size -show_entries stream=codec_name,width,height -of default=noprint_wrappers=1 pajak_jendela_1696_shorts.mp4
 
-      - name: Upload rendered MP4 artifact
+      - name: Upload rendered 3D MP4 artifact
         uses: actions/upload-artifact@v4
         with:
-          name: pajak-jendela-1696-shorts
-          path: pajak_jendela_1696_shorts.mp4
+          name: pajak-jendela-1696-3d-shorts
+          path: |
+            pajak_jendela_1696_shorts.mp4
+            preview_frames/*.jpg
           retention-days: 14

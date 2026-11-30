@@ -1,4 +1,8 @@
 *.mp4
+*.m4a
+_bgm_sfx_bed.wav
+node_modules/
+preview_frames/
 __pycache__/
 *.pyc
 .DS_Store
