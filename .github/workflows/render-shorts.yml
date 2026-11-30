@@ -11,12 +11,19 @@ on:
       - 'voiceover.mp3'
       - '.github/workflows/render-shorts.yml'
 
+permissions:
+  contents: read
+
 jobs:
   render:
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
+      - name: Checkout repository (SHA-256 compatible)
+        run: |
+          git --version
+          git clone --depth 1 --branch "${GITHUB_REF_NAME:-main}" \
+            "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git" .
+          ls -la
 
       - name: Set up Python
         uses: actions/setup-python@v5
@@ -34,6 +41,11 @@ jobs:
 
       - name: Render 9:16 Shorts video
         run: python3 render_short.py
+
+      - name: Verify output MP4
+        run: |
+          ls -lh pajak_jendela_1696_shorts.mp4
+          ffprobe -v error -show_entries format=duration,size -show_entries stream=codec_name,width,height -of default=noprint_wrappers=1 pajak_jendela_1696_shorts.mp4
 
       - name: Upload rendered MP4 artifact
         uses: actions/upload-artifact@v4
