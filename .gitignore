@@ -1,17 +1,4 @@
-# Output renders
-output/*.mp4
-output/*.mov
-output/*.mkv
-output/*.webm
-output/*.avi
-
-# Temporary files
-*.tmp
-*.log
-.DS_Store
-Thumbs.db
-
-# Node / Python environments if added later
-node_modules/
-.venv/
+*.mp4
 __pycache__/
+*.pyc
+.DS_Store
