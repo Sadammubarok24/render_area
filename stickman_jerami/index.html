@@ -1,0 +1,1232 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Stickman 3D Cinema — Markas Rahasia Tumpukan Jerami</title>
+  <script src="./node_modules/three/build/three.min.js"></script>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    html, body { width: 100%; height: 100%; overflow: hidden; background: #050814; }
+    #cinemaCanvas { display: block; width: 100vw; height: 100vh; }
+  </style>
+</head>
+<body>
+  <canvas id="cinemaCanvas" width="1080" height="1920"></canvas>
+  <script>
+  (() => {
+    'use strict';
+
+    const W = 1080;
+    const H = 1920;
+    const DURATION = 47.0;
+    window.DUR = DURATION;
+
+    const cinemaCanvas = document.getElementById('cinemaCanvas');
+    const ctx2d = cinemaCanvas.getContext('2d');
+
+    // =========================================================================
+    // 1. SYNCED INDONESIAN KINETIC SUBTITLES (00:00 - 00:46.85)
+    // =========================================================================
+    const SUBTITLES = [
+      { s: 0.00, e: 2.35, lines: [[['Kalau kamu menggali', '#fff'], ['tumpukan jerami', '#ffd93b']], [['untuk sembunyi dari', '#fff'], ['tentara,', '#ff5544']]] },
+      { s: 2.35, e: 3.70, lines: [[['kamu cuma punya', '#fff'], ['lubang jerami.', '#3df5ff']]] },
+      { s: 3.70, e: 6.15, lines: [[['Tapi mereka menusuk', '#ff5544'], ['ke mana-mana', '#fff']], [['pakai', '#fff'], ['garpu rumput.', '#ffd93b']]] },
+      { s: 6.15, e: 8.65, lines: [[['Jadi kamu bikin', '#fff'], ['kotak kayu', '#ffd93b'], ['di tengahnya', '#fff']], [['lalu timbun jerami,', '#fff']]] },
+      { s: 8.65, e: 10.65, lines: [[['biar tiap tusukan', '#fff'], ['mentok kayu.', '#3df5ff']], [['Ini kotak jeramimu.', '#ffd93b']]] },
+      { s: 10.65, e: 12.85, lines: [[['Tapi di dalam situ,', '#fff']], [['kamu', '#fff'], ['sesak napas.', '#ff5544']]] },
+      { s: 12.85, e: 16.50, lines: [[['Jadi kamu selipkan', '#fff'], ['batang bambu', '#3df5ff']], [['sampai puncak jerami seperti', '#fff'], ['snorkel.', '#3df5ff']]] },
+      { s: 16.50, e: 18.25, lines: [[['Tapi mereka membawa', '#fff'], ['anjing pelacak.', '#ff5544']]] },
+      { s: 18.25, e: 21.35, lines: [[['Jadi kamu taburi jerami pakai', '#fff'], ['lada,', '#ffd93b']], [['bikin anjingnya', '#fff'], ['bersin lalu pergi.', '#3df5ff']]] },
+      { s: 21.35, e: 23.15, lines: [[['Tapi sekarang', '#fff'], ['jeraminya dibakar!', '#ff5544']]] },
+      { s: 23.15, e: 25.45, lines: [[['Jadi kamu gali', '#fff'], ['terowongan ke bawah', '#3df5ff']], [['lalu tutup pakai', '#fff'], ['karung basah', '#ffd93b']]] },
+      { s: 25.45, e: 27.50, lines: [[['biar', '#fff'], ['asap lewat', '#3df5ff'], ['begitu saja.', '#fff']]] },
+      { s: 27.50, e: 30.35, lines: [[['Tapi tentara tidur di lumbung', '#fff']], [['dan mendengar', '#fff'], ['suara malam hari.', '#ff5544']]] },
+      { s: 30.35, e: 33.45, lines: [[['Jadi kamu menggali cuma saat', '#fff'], ['hujan deras,', '#3df5ff']], [['biar suara atap tutupi', '#fff'], ['gesekan sekop.', '#ffd93b']]] },
+      { s: 33.45, e: 35.15, lines: [[['Tapi mereka', '#fff'], ['menunggu di luar.', '#ff5544']]] },
+      { s: 35.15, e: 37.35, lines: [[['Jadi kamu terus menggali sampai', '#fff']], [['bawah', '#fff'], ['kandang ternak.', '#ffd93b']]] },
+      { s: 37.35, e: 41.25, lines: [[['Tak ada tentara mau masuk', '#fff'], ['kandang bau,', '#7dff6b']], [['dan baunya kacaukan', '#fff'], ['anjing pelacak.', '#3df5ff']]] },
+      { s: 41.25, e: 43.90, lines: [[['Tambah', '#fff'], ['selimut, lilin,', '#ffd93b']], [['dan', '#fff'], ['kambing', '#3df5ff'], ['yang mengunyah bekalmu.', '#fff']]] },
+      { s: 43.90, e: 46.95, lines: [[['Selamat! Kamu baru saja membangun', '#fff']], [['MARKAS RAHASIA JERAMI!', '#ffd93b']]] },
+    ];
+
+    // =========================================================================
+    // 2. MATH & PROCEDURAL TEXTURES
+    // =========================================================================
+    const clamp01 = (v) => Math.max(0, Math.min(1, v));
+    const lerp = (a, b, t) => a + (b - a) * t;
+    const easeOut = (t) => 1 - Math.pow(1 - clamp01(t), 3);
+    const easeInOut = (t) => { t = clamp01(t); return t * t * (3 - 2 * t); };
+    function rand(seed) {
+      const x = Math.sin(seed * 127.1 + 311.7) * 43758.5453;
+      return x - Math.floor(x);
+    }
+
+    function createSoilTexture() {
+      const c = document.createElement('canvas');
+      c.width = 512; c.height = 512;
+      const g = c.getContext('2d');
+      const gr = g.createLinearGradient(0, 0, 0, 512);
+      gr.addColorStop(0.0, '#6a4424');
+      gr.addColorStop(0.4, '#59361c');
+      gr.addColorStop(0.8, '#422612');
+      gr.addColorStop(1.0, '#2e1a0c');
+      g.fillStyle = gr;
+      g.fillRect(0, 0, 512, 512);
+      for (let i = 0; i < 45; i++) {
+        g.fillStyle = i % 2 === 0 ? 'rgba(20,10,4,0.18)' : 'rgba(155,105,58,0.10)';
+        g.fillRect(0, rand(i * 3) * 512, 512, 6 + rand(i * 7) * 16);
+      }
+      for (let i = 0; i < 140; i++) {
+        g.fillStyle = rand(i * 11) > 0.5 ? 'rgba(30,16,8,0.5)' : 'rgba(135,100,68,0.32)';
+        g.beginPath();
+        g.arc(rand(i * 13) * 512, rand(i * 17) * 512, 2 + rand(i * 19) * 6, 0, Math.PI * 2);
+        g.fill();
+      }
+      const tex = new THREE.CanvasTexture(c);
+      tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+      tex.repeat.set(4, 2);
+      return tex;
+    }
+
+    function createHayTexture() {
+      const c = document.createElement('canvas');
+      c.width = 512; c.height = 512;
+      const g = c.getContext('2d');
+      g.fillStyle = '#cfa047';
+      g.fillRect(0, 0, 512, 512);
+      for (let i = 0; i < 1100; i++) {
+        const x = rand(i * 5) * 512;
+        const y = rand(i * 9) * 512;
+        const len = 18 + rand(i * 13) * 44;
+        const ang = (rand(i * 17) - 0.5) * 1.5;
+        g.strokeStyle = rand(i * 23) > 0.5 ? '#ebd084' : '#966b22';
+        g.lineWidth = 1.6 + rand(i * 29) * 2.4;
+        g.beginPath();
+        g.moveTo(x, y);
+        g.lineTo(x + Math.cos(ang) * len, y + Math.sin(ang) * len);
+        g.stroke();
+      }
+      return new THREE.CanvasTexture(c);
+    }
+
+    function createWoodPlankTexture(baseHex, lineHex) {
+      const c = document.createElement('canvas');
+      c.width = 256; c.height = 256;
+      const g = c.getContext('2d');
+      g.fillStyle = baseHex;
+      g.fillRect(0, 0, 256, 256);
+      g.strokeStyle = lineHex;
+      g.lineWidth = 3;
+      for (let y = 0; y < 256; y += 32) {
+        g.beginPath(); g.moveTo(0, y); g.lineTo(256, y); g.stroke();
+      }
+      const tex = new THREE.CanvasTexture(c);
+      tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+      return tex;
+    }
+
+    // =========================================================================
+    // 3. THREE.JS 3D SCENE & DYNAMIC DAY-TO-NIGHT LIGHTING
+    // =========================================================================
+    const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+    renderer.setSize(W, H, false);
+    renderer.setPixelRatio(1);
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+
+    const scene = new THREE.Scene();
+    const skyDayColor = new THREE.Color('#6db8f0');
+    const skyFireColor = new THREE.Color('#5a352a');
+    const skyNightColor = new THREE.Color('#091229');
+    const skyDawnColor = new THREE.Color('#1d2b4f');
+    scene.background = skyDayColor.clone();
+    scene.fog = new THREE.FogExp2('#6db8f0', 0.012);
+
+    const camera = new THREE.PerspectiveCamera(42, W / H, 0.1, 180);
+
+    const hemiLight = new THREE.HemisphereLight('#dff3ff', '#5e3d1e', 0.85);
+    scene.add(hemiLight);
+
+    const sunLight = new THREE.DirectionalLight('#fff5db', 1.6);
+    sunLight.position.set(8, 16, 12);
+    sunLight.castShadow = true;
+    sunLight.shadow.mapSize.set(1024, 1024);
+    scene.add(sunLight);
+
+    const rimLight = new THREE.PointLight('#38bdf8', 0.8, 30);
+    rimLight.position.set(-6, 5, 8);
+    scene.add(rimLight);
+
+    const fireLight = new THREE.PointLight('#ff6b1a', 0, 18);
+    fireLight.position.set(-4.5, 4.2, 1.5);
+    scene.add(fireLight);
+
+    const candleLight = new THREE.PointLight('#ffbb44', 0, 12);
+    candleLight.position.set(5.8, -2.5, 0.6);
+    scene.add(candleLight);
+
+    const clashLight = new THREE.PointLight('#fde047', 0, 10);
+    scene.add(clashLight);
+
+    // =========================================================================
+    // 4. FULL CUTAWAY FARM STAGE: HAYSTACK -> BARN -> LIVESTOCK PEN + UNDERGROUND
+    // =========================================================================
+    // Soil cutaway block (spans x: -12 to +14, y: -6.5 to 0)
+    const soilMat = new THREE.MeshStandardMaterial({ map: createSoilTexture(), roughness: 0.95 });
+    const soilBlock = new THREE.Mesh(new THREE.BoxGeometry(30, 7.5, 7), soilMat);
+    soilBlock.position.set(1.0, -3.75, -3.3);
+    soilBlock.receiveShadow = true;
+    scene.add(soilBlock);
+
+    const grassTop = new THREE.Mesh(
+      new THREE.BoxGeometry(30, 0.24, 7.05),
+      new THREE.MeshStandardMaterial({ color: '#568d34', roughness: 0.9 })
+    );
+    grassTop.position.set(1.0, 0.0, -3.3);
+    grassTop.receiveShadow = true;
+    scene.add(grassTop);
+
+    // Rolling hills & trees in background
+    const hillMat = new THREE.MeshStandardMaterial({ color: '#45782d', roughness: 0.95 });
+    const hill1 = new THREE.Mesh(new THREE.SphereGeometry(10, 20, 14), hillMat);
+    hill1.scale.set(2.0, 0.35, 0.6);
+    hill1.position.set(-4, -1.2, -13);
+    scene.add(hill1);
+
+    const hill2 = new THREE.Mesh(new THREE.SphereGeometry(11, 20, 14), hillMat);
+    hill2.scale.set(2.0, 0.4, 0.6);
+    hill2.position.set(8, -1.0, -15);
+    scene.add(hill2);
+
+    function makeTree(x, z, s = 1) {
+      const grp = new THREE.Group();
+      const trunk = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.16 * s, 0.24 * s, 1.9 * s, 8),
+        new THREE.MeshStandardMaterial({ color: '#6b4628', roughness: 0.95 })
+      );
+      trunk.position.y = 0.95 * s;
+      grp.add(trunk);
+      const lMat = new THREE.MeshStandardMaterial({ color: '#377a24', roughness: 0.85 });
+      [[0, 2.3, 0, 0.9], [-0.55, 1.9, 0.2, 0.68], [0.55, 1.95, -0.1, 0.65], [0.1, 2.8, -0.1, 0.6]].forEach(([bx, by, bz, br]) => {
+        const b = new THREE.Mesh(new THREE.SphereGeometry(br * s, 12, 10), lMat);
+        b.position.set(bx * s, by * s, bz * s);
+        grp.add(b);
+      });
+      grp.position.set(x, 0, z);
+      return grp;
+    }
+    scene.add(makeTree(-1.4, -5.5, 1.1));
+    scene.add(makeTree(3.2, -6.2, 1.0));
+    scene.add(makeTree(-8.0, -6.8, 1.3));
+
+    // --- A. GIANT ROUNDED CUTAWAY HAYSTACK (left, x = -4.5) ---
+    const hayGroup = new THREE.Group();
+    const hayTex = createHayTexture();
+    const hayMat = new THREE.MeshStandardMaterial({ map: hayTex, roughness: 0.92 });
+    const hayShape = new THREE.Shape();
+    hayShape.moveTo(-2.15, 0);
+    hayShape.quadraticCurveTo(-2.10, 3.85, 0.0, 4.15);
+    hayShape.quadraticCurveTo(2.05, 3.85, 1.95, 0);
+    hayShape.closePath();
+
+    const hayExtrude = new THREE.Mesh(
+      new THREE.ExtrudeGeometry(hayShape, { depth: 2.2, bevelEnabled: true, bevelThickness: 0.10, bevelSize: 0.06, bevelSegments: 3 }),
+      hayMat
+    );
+    hayExtrude.position.set(0, 0, -2.25);
+    hayGroup.add(hayExtrude);
+
+    // Protruding straw blades along curved right edge
+    const strawMat = new THREE.MeshStandardMaterial({ color: '#ebd084', roughness: 0.85 });
+    for (let i = 0; i < 34; i++) {
+      const frac = (i + 0.5) / 34;
+      const y = 0.25 + frac * 3.5;
+      const curveX = 1.95 * Math.cos(frac * Math.PI * 0.48);
+      const blade = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.01, 0.38 + rand(i * 11) * 0.3, 5), strawMat);
+      blade.position.set(curveX + 0.05, y, -0.05 + (rand(i * 13) - 0.5) * 0.35);
+      blade.rotation.z = -Math.PI / 2 + (rand(i * 19) - 0.5) * 0.65;
+      hayGroup.add(blade);
+    }
+
+    // Dark recessed hay cavity
+    const cavity = new THREE.Mesh(
+      new THREE.BoxGeometry(1.65, 1.7, 0.14),
+      new THREE.MeshStandardMaterial({ color: '#241609', roughness: 1.0 })
+    );
+    cavity.position.set(0, 0.92, 0.02);
+    hayGroup.add(cavity);
+
+    // Sturdy 3D Wooden Box (Beat 3)
+    const woodBoxGroup = new THREE.Group();
+    const woodMat = new THREE.MeshStandardMaterial({ map: createWoodPlankTexture('#a86e3b', '#6b3f1c'), roughness: 0.8 });
+    const woodBackMat = new THREE.MeshStandardMaterial({ color: '#4d2b12', roughness: 0.92 });
+    [
+      [0, 1.72, 0.22, 1.76, 0.15, 0.56],
+      [0, 0.08, 0.22, 1.76, 0.15, 0.56],
+      [-0.81, 0.90, 0.22, 0.15, 1.66, 0.56],
+      [0.81, 0.90, 0.22, 0.15, 1.66, 0.56]
+    ].forEach(([wx, wy, wz, ww, wh, wd]) => {
+      const m = new THREE.Mesh(new THREE.BoxGeometry(ww, wh, wd), woodMat);
+      m.position.set(wx, wy, wz);
+      woodBoxGroup.add(m);
+    });
+    const backWood = new THREE.Mesh(new THREE.BoxGeometry(1.52, 1.54, 0.06), woodBackMat);
+    backWood.position.set(0, 0.90, 0.03);
+    woodBoxGroup.add(backWood);
+    woodBoxGroup.visible = false;
+    hayGroup.add(woodBoxGroup);
+
+    // Hollow Bamboo Snorkel (Beat 4)
+    const bambooGroup = new THREE.Group();
+    const bambooPipe = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.075, 0.08, 3.6, 12),
+      new THREE.MeshStandardMaterial({ color: '#5ea83c', roughness: 0.65 })
+    );
+    bambooPipe.position.set(0.22, 3.35, 0.22);
+    bambooGroup.add(bambooPipe);
+    for (let ny = 1.9; ny <= 4.9; ny += 0.65) {
+      const node = new THREE.Mesh(
+        new THREE.TorusGeometry(0.084, 0.018, 6, 12),
+        new THREE.MeshStandardMaterial({ color: '#3e7325' })
+      );
+      node.rotation.x = Math.PI / 2;
+      node.position.set(0.22, ny, 0.22);
+      bambooGroup.add(node);
+    }
+    bambooGroup.visible = false;
+    hayGroup.add(bambooGroup);
+
+    const airBubbles = [];
+    const bubbleMat = new THREE.MeshBasicMaterial({ color: '#3df5ff', transparent: true, opacity: 0.9 });
+    for (let i = 0; i < 6; i++) {
+      const b = new THREE.Mesh(new THREE.SphereGeometry(0.06, 10, 10), bubbleMat);
+      b.visible = false;
+      hayGroup.add(b);
+      airBubbles.push(b);
+    }
+
+    hayGroup.position.set(-4.5, 0, 0.1);
+    scene.add(hayGroup);
+
+    // --- B. RED WOODEN BARN (center-right, x = +1.0) ---
+    const barnGroup = new THREE.Group();
+    const barnRed = new THREE.MeshStandardMaterial({ map: createWoodPlankTexture('#a92222', '#6b1212'), roughness: 0.8 });
+    // Back + side walls (front open cutaway when night hits so sleeping soldiers are visible!)
+    const barnBack = new THREE.Mesh(new THREE.BoxGeometry(3.8, 3.6, 0.22), barnRed);
+    barnBack.position.set(0, 1.8, -1.6);
+    barnGroup.add(barnBack);
+    const barnL = new THREE.Mesh(new THREE.BoxGeometry(0.22, 3.6, 3.4), barnRed);
+    barnL.position.set(-1.8, 1.8, 0);
+    barnGroup.add(barnL);
+    const barnR = new THREE.Mesh(new THREE.BoxGeometry(0.22, 3.6, 3.4), barnRed);
+    barnR.position.set(1.8, 1.8, 0);
+    barnGroup.add(barnR);
+    const barnFront = new THREE.Mesh(new THREE.BoxGeometry(3.8, 3.6, 0.16), barnRed);
+    barnFront.position.set(0, 1.8, 1.62);
+    barnGroup.add(barnFront);
+
+    // Pitched barn roof
+    const roofMat = new THREE.MeshStandardMaterial({ color: '#2b2726', roughness: 0.85 });
+    const roofL = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.18, 3.8), roofMat);
+    roofL.position.set(-1.05, 4.2, 0);
+    roofL.rotation.z = 0.55;
+    const roofR = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.18, 3.8), roofMat);
+    roofR.position.set(1.05, 4.2, 0);
+    roofR.rotation.z = -0.55;
+    barnGroup.add(roofL, roofR);
+
+    barnGroup.position.set(1.0, 0, -1.3);
+    scene.add(barnGroup);
+
+    // --- C. LIVESTOCK PEN / KANDANG TERNAK (far right, x = +6.0) ---
+    const penGroup = new THREE.Group();
+    const fenceMat = new THREE.MeshStandardMaterial({ color: '#7d522c', roughness: 0.9 });
+    const mudFloor = new THREE.Mesh(
+      new THREE.BoxGeometry(3.6, 0.18, 2.8),
+      new THREE.MeshStandardMaterial({ color: '#4c351c', roughness: 1.0 })
+    );
+    mudFloor.position.set(0, 0.08, 0);
+    penGroup.add(mudFloor);
+
+    for (let px = -1.6; px <= 1.6; px += 0.8) {
+      const post = new THREE.Mesh(new THREE.BoxGeometry(0.14, 1.25, 0.14), fenceMat);
+      post.position.set(px, 0.62, -1.1);
+      penGroup.add(post);
+      const postF = new THREE.Mesh(new THREE.BoxGeometry(0.14, 1.25, 0.14), fenceMat);
+      postF.position.set(px, 0.62, 1.1);
+      penGroup.add(postF);
+    }
+    [0.45, 0.92].forEach(ry => {
+      const railB = new THREE.Mesh(new THREE.BoxGeometry(3.4, 0.11, 0.08), fenceMat);
+      railB.position.set(0, ry, -1.1);
+      penGroup.add(railB);
+    });
+    // Small roofed shelter over pen
+    const penRoof = new THREE.Mesh(new THREE.BoxGeometry(3.8, 0.14, 2.8), new THREE.MeshStandardMaterial({ color: '#5c4028', roughness: 0.9 }));
+    penRoof.position.set(0, 1.95, 0);
+    penRoof.rotation.z = -0.1;
+    penGroup.add(penRoof);
+    [-1.6, 1.6].forEach(px => {
+      const col = new THREE.Mesh(new THREE.BoxGeometry(0.16, 1.95, 0.16), fenceMat);
+      col.position.set(px, 0.97, -1.1);
+      penGroup.add(col);
+    });
+
+    penGroup.position.set(6.0, 0, -0.4);
+    scene.add(penGroup);
+
+    // --- D. UNDERGROUND TUNNEL & SECRET BUNKER CUTAWAY (grows progressively!) ---
+    const tunnelMat = new THREE.MeshStandardMaterial({ color: '#1b1109', roughness: 1.0 });
+
+    // Vertical shaft below haystack (x = -4.5, y: 0 -> -3.0)
+    const vShaft = new THREE.Mesh(new THREE.BoxGeometry(1.15, 3.0, 0.4), tunnelMat);
+    vShaft.position.set(-4.5, -1.5, 0.22);
+    vShaft.visible = false;
+    scene.add(vShaft);
+
+    // Wet sack sealing top of vertical shaft (Beat 6)
+    const wetSack = new THREE.Mesh(
+      new THREE.BoxGeometry(1.38, 0.24, 0.6),
+      new THREE.MeshStandardMaterial({ color: '#3b6d8c', roughness: 0.45, metalness: 0.15 })
+    );
+    wetSack.position.set(-4.5, -0.15, 0.35);
+    wetSack.visible = false;
+    scene.add(wetSack);
+
+    // Horizontal tunnel (x: -4.5 -> +6.0 at y = -2.8)
+    const hTunnel = new THREE.Mesh(new THREE.BoxGeometry(10.6, 1.25, 0.4), tunnelMat);
+    hTunnel.position.set(0.75, -2.8, 0.22);
+    hTunnel.visible = false;
+    scene.add(hTunnel);
+
+    // Cozy Underground Bunker Room under Livestock Pen (x = +6.0, y = -2.6)
+    const bunkerGroup = new THREE.Group();
+    const bunkerBack = new THREE.Mesh(new THREE.BoxGeometry(3.6, 2.3, 0.4), new THREE.MeshStandardMaterial({ color: '#291a0e', roughness: 1.0 }));
+    bunkerGroup.add(bunkerBack);
+    // Wooden support beams
+    const beamMat = new THREE.MeshStandardMaterial({ color: '#875428', roughness: 0.85 });
+    const topBeam = new THREE.Mesh(new THREE.BoxGeometry(3.8, 0.18, 0.55), beamMat);
+    topBeam.position.set(0, 1.15, 0.1);
+    const botBeam = new THREE.Mesh(new THREE.BoxGeometry(3.8, 0.18, 0.55), beamMat);
+    botBeam.position.set(0, -1.15, 0.1);
+    bunkerGroup.add(topBeam, botBeam);
+
+    // Cozy blanket + glowing candle inside bunker (Beat 9)
+    const blanket = new THREE.Mesh(
+      new THREE.BoxGeometry(1.35, 0.22, 0.5),
+      new THREE.MeshStandardMaterial({ color: '#c43b4b', roughness: 0.9 })
+    );
+    blanket.position.set(-0.75, -0.96, 0.22);
+    blanket.visible = false;
+    bunkerGroup.add(blanket);
+
+    const candleGroup = new THREE.Group();
+    const candleWax = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.07, 0.35, 10), new THREE.MeshStandardMaterial({ color: '#fff4d9' }));
+    candleWax.position.y = 0.175;
+    const candleFlame = new THREE.Mesh(new THREE.ConeGeometry(0.05, 0.16, 8), new THREE.MeshBasicMaterial({ color: '#ffdd44' }));
+    candleFlame.position.y = 0.42;
+    candleGroup.add(candleWax, candleFlame);
+    candleGroup.position.set(0.15, -1.06, 0.3);
+    candleGroup.visible = false;
+    bunkerGroup.add(candleGroup);
+
+    bunkerGroup.position.set(6.0, -2.55, 0.22);
+    bunkerGroup.visible = false;
+    scene.add(bunkerGroup);
+
+    // =========================================================================
+    // 5. 3D ARTICULATED STICKMAN RIGS (UPGRADED FROM USER'S REFERENCE CODEBASE!)
+    // =========================================================================
+    function createStickman3D({ coreHex = '#111827', accentHex = '#22d3ee', hasScarf = false, hasHelmet = false }) {
+      const coreMat = new THREE.MeshStandardMaterial({ color: coreHex, roughness: 0.38, metalness: 0.45 });
+      const glowMat = new THREE.MeshBasicMaterial({ color: accentHex });
+
+      const root = new THREE.Group();
+      const pelvis = new THREE.Group();
+      pelvis.position.y = 0.96;
+      root.add(pelvis);
+      pelvis.add(new THREE.Mesh(new THREE.SphereGeometry(0.10, 10, 10), glowMat));
+
+      const spine = new THREE.Group();
+      pelvis.add(spine);
+      const torso = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.08, 0.68, 10), coreMat);
+      torso.position.y = 0.34;
+      spine.add(torso);
+
+      const chestRing = new THREE.Mesh(new THREE.TorusGeometry(0.098, 0.02, 6, 12), glowMat);
+      chestRing.rotation.x = Math.PI / 2;
+      chestRing.position.y = 0.52;
+      spine.add(chestRing);
+
+      const head = new THREE.Group();
+      head.position.y = 0.84;
+      spine.add(head);
+      head.add(new THREE.Mesh(new THREE.SphereGeometry(0.19, 14, 14), coreMat));
+      const visor = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.05, 0.22), glowMat);
+      visor.position.set(0.12, 0.02, 0);
+      head.add(visor);
+
+      if (hasHelmet) {
+        const helm = new THREE.Mesh(
+          new THREE.SphereGeometry(0.22, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.56),
+          new THREE.MeshStandardMaterial({ color: '#45543c', roughness: 0.6 })
+        );
+        helm.position.y = 0.03;
+        head.add(helm);
+      }
+
+      function makeLimb(parent, x, y, z, l1, l2) {
+        const upper = new THREE.Group();
+        upper.position.set(x, y, z);
+        parent.add(upper);
+        const m1 = new THREE.Mesh(new THREE.CylinderGeometry(0.052, 0.048, l1, 8), coreMat);
+        m1.position.y = -l1 / 2;
+        upper.add(m1);
+
+        const lower = new THREE.Group();
+        lower.position.y = -l1;
+        upper.add(lower);
+        lower.add(new THREE.Mesh(new THREE.SphereGeometry(0.052, 8, 8), glowMat));
+        const m2 = new THREE.Mesh(new THREE.CylinderGeometry(0.046, 0.040, l2, 8), coreMat);
+        m2.position.y = -l2 / 2;
+        lower.add(m2);
+        return { upper, lower };
+      }
+
+      const armL = makeLimb(spine, 0, 0.62, -0.20, 0.34, 0.34);
+      const armR = makeLimb(spine, 0, 0.62,  0.20, 0.34, 0.34);
+      const legL = makeLimb(pelvis, 0, 0, -0.13, 0.46, 0.46);
+      const legR = makeLimb(pelvis, 0, 0,  0.13, 0.46, 0.46);
+
+      // Tool mount at right hand
+      const handMount = new THREE.Group();
+      handMount.position.set(0, -0.34, 0);
+      armR.lower.add(handMount);
+
+      // Animated 6-segment hero scarf (from reference codebase!)
+      const scarfSegments = [];
+      if (hasScarf) {
+        const scarfMat = new THREE.MeshBasicMaterial({ color: '#f43f5e' });
+        let prev = spine;
+        for (let s = 0; s < 6; s++) {
+          const seg = new THREE.Group();
+          seg.position.set(s === 0 ? -0.08 : -0.22, s === 0 ? 0.66 : 0, 0);
+          const sm = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.055, 0.13), s % 2 === 0 ? scarfMat : glowMat);
+          sm.position.x = -0.11;
+          seg.add(sm);
+          prev.add(seg);
+          scarfSegments.push(seg);
+          prev = seg;
+        }
+      }
+
+      scene.add(root);
+      return { root, pelvis, spine, head, armL, armR, legL, legR, handMount, scarfSegments };
+    }
+
+    function makeShovel() {
+      const g = new THREE.Group();
+      const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.028, 1.15, 8), new THREE.MeshStandardMaterial({ color: '#8f5b30' }));
+      handle.rotation.z = Math.PI / 2;
+      handle.position.x = 0.45;
+      g.add(handle);
+      const blade = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.04, 0.24), new THREE.MeshStandardMaterial({ color: '#cbd5e1', metalness: 0.7, roughness: 0.3 }));
+      blade.position.x = 1.08;
+      g.add(blade);
+      return g;
+    }
+
+    function makePitchfork() {
+      const g = new THREE.Group();
+      const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 1.9, 8), new THREE.MeshStandardMaterial({ color: '#8f5b30' }));
+      handle.rotation.z = Math.PI / 2;
+      handle.position.x = 0.65;
+      g.add(handle);
+      const metal = new THREE.MeshStandardMaterial({ color: '#e2e8f0', metalness: 0.8, roughness: 0.25 });
+      const bar = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.42, 0.05), metal);
+      bar.position.x = 1.60;
+      g.add(bar);
+      [-0.17, 0, 0.17].forEach(ty => {
+        const tine = new THREE.Mesh(new THREE.ConeGeometry(0.024, 0.48, 6), metal);
+        tine.rotation.z = -Math.PI / 2;
+        tine.position.set(1.84, ty, 0);
+        g.add(tine);
+      });
+      return g;
+    }
+
+    const hero = createStickman3D({ coreHex: '#0f172a', accentHex: '#22d3ee', hasScarf: true });
+    hero.root.scale.setScalar(0.84);
+    const heroShovel = makeShovel();
+    hero.handMount.add(heroShovel);
+
+    const soldier1 = createStickman3D({ coreHex: '#293325', accentHex: '#f43f5e', hasHelmet: true });
+    const fork1 = makePitchfork();
+    soldier1.handMount.add(fork1);
+
+    const soldier2 = createStickman3D({ coreHex: '#232b1f', accentHex: '#f43f5e', hasHelmet: true });
+    const fork2 = makePitchfork();
+    soldier2.handMount.add(fork2);
+
+    // 3D Articulated German Shepherd Dog
+    function makeDog() {
+      const root = new THREE.Group();
+      const tan = new THREE.MeshStandardMaterial({ color: '#c88a48', roughness: 0.85 });
+      const blk = new THREE.MeshStandardMaterial({ color: '#1e1c1a', roughness: 0.85 });
+      const body = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.36, 0.34), tan);
+      body.position.set(0, 0.52, 0);
+      root.add(body);
+      const saddle = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.22, 0.36), blk);
+      saddle.position.set(0.05, 0.62, 0);
+      root.add(saddle);
+      const head = new THREE.Group();
+      head.position.set(-0.52, 0.72, 0);
+      head.add(new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.26, 0.24), tan));
+      const snout = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.14, 0.16), blk);
+      snout.position.set(-0.22, -0.04, 0);
+      head.add(snout);
+      [-0.08, 0.08].forEach(ez => {
+        const ear = new THREE.Mesh(new THREE.ConeGeometry(0.06, 0.18, 6), blk);
+        ear.position.set(0.04, 0.20, ez);
+        head.add(ear);
+      });
+      root.add(head);
+      const legs = [];
+      [[-0.32, 0.12], [-0.32, -0.12], [0.32, 0.12], [0.32, -0.12]].forEach(([lx, lz]) => {
+        const p = new THREE.Group();
+        p.position.set(lx, 0.38, lz);
+        const l = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.045, 0.38, 8), tan);
+        l.position.y = -0.19;
+        p.add(l);
+        root.add(p);
+        legs.push(p);
+      });
+      scene.add(root);
+      return { root, head, legs };
+    }
+    const dog = makeDog();
+
+    // Cute 3D Goat chewing snacks in bunker (Beat 9!)
+    function makeGoat() {
+      const root = new THREE.Group();
+      const white = new THREE.MeshStandardMaterial({ color: '#e8e4dc', roughness: 0.9 });
+      const hornM = new THREE.MeshStandardMaterial({ color: '#5c4b3b', roughness: 0.7 });
+      const body = new THREE.Mesh(new THREE.BoxGeometry(0.72, 0.38, 0.30), white);
+      body.position.set(0, 0.45, 0);
+      root.add(body);
+      const head = new THREE.Group();
+      head.position.set(-0.42, 0.66, 0);
+      head.add(new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.22, 0.20), white));
+      [-0.06, 0.06].forEach(hz => {
+        const h = new THREE.Mesh(new THREE.ConeGeometry(0.03, 0.16, 6), hornM);
+        h.position.set(0.02, 0.17, hz);
+        h.rotation.z = -0.4;
+        head.add(h);
+      });
+      root.add(head);
+      [[-0.24, 0.1], [-0.24, -0.1], [0.24, 0.1], [0.24, -0.1]].forEach(([lx, lz]) => {
+        const l = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.035, 0.32, 8), white);
+        l.position.set(lx, 0.16, lz);
+        root.add(l);
+      });
+      root.visible = false;
+      scene.add(root);
+      return { root, head };
+    }
+    const goat = makeGoat();
+
+    // =========================================================================
+    // 6. 3D VFX POOLS (SPARKS, PEPPER, FIRE, SMOKE, RAIN, STINK WAVES)
+    // =========================================================================
+    function makePool(count, geo, mat) {
+      const arr = [];
+      for (let i = 0; i < count; i++) {
+        const m = new THREE.Mesh(geo, mat.clone ? mat.clone() : mat);
+        m.visible = false;
+        scene.add(m);
+        arr.push(m);
+      }
+      return arr;
+    }
+
+    const sparkPool = makePool(24, new THREE.BoxGeometry(0.22, 0.045, 0.045), new THREE.MeshBasicMaterial({ color: '#fde047' }));
+    const pepperPool = makePool(28, new THREE.SphereGeometry(0.06, 6, 6), new THREE.MeshStandardMaterial({ color: '#4d3319', roughness: 1 }));
+    const firePool = makePool(22, new THREE.ConeGeometry(0.32, 0.95, 7), new THREE.MeshBasicMaterial({ color: '#ff6a00', transparent: true, opacity: 0.9 }));
+    const smokePool = makePool(20, new THREE.SphereGeometry(0.36, 8, 8), new THREE.MeshStandardMaterial({ color: '#33363b', transparent: true, opacity: 0.65, roughness: 1 }));
+    const stinkPool = makePool(16, new THREE.SphereGeometry(0.24, 8, 8), new THREE.MeshBasicMaterial({ color: '#6ee755', transparent: true, opacity: 0.55 }));
+
+    // 3D Rain particles (from reference codebase!)
+    const RAIN_COUNT = 380;
+    const rainPositions = new Float32Array(RAIN_COUNT * 3);
+    const rainSeeds = [];
+    for (let i = 0; i < RAIN_COUNT; i++) {
+      const rx = -10 + rand(i * 5) * 22;
+      const ry = rand(i * 9) * 14;
+      const rz = -6 + rand(i * 13) * 12;
+      rainSeeds.push({ x: rx, y: ry, z: rz });
+    }
+    const rainGeo = new THREE.BufferGeometry();
+    rainGeo.setAttribute('position', new THREE.BufferAttribute(rainPositions, 3));
+    const rainPoints = new THREE.Points(rainGeo, new THREE.PointsMaterial({ color: '#bae6fd', size: 0.13, transparent: true, opacity: 0.8 }));
+    rainPoints.visible = false;
+    scene.add(rainPoints);
+
+    // =========================================================================
+    // 7. POSE ENGINE (ADAPTED FROM REFERENCE CODEBASE)
+    // =========================================================================
+    function applyPose(rig, pose, t, facingRight = true) {
+      rig.root.rotation.y = facingRight ? 0 : Math.PI;
+      rig.root.rotation.z = 0;
+      rig.pelvis.position.y = 0.96;
+      rig.spine.rotation.set(0, 0, 0);
+      rig.head.rotation.set(0, 0, 0);
+      rig.handMount.rotation.set(0, 0, 0);
+
+      if (pose === 'idle') {
+        rig.pelvis.position.y = 0.96 + Math.sin(t * 3) * 0.025;
+        rig.armL.upper.rotation.z = 0.2; rig.armL.lower.rotation.z = 0.3;
+        rig.armR.upper.rotation.z = -0.25; rig.armR.lower.rotation.z = 0.35;
+        rig.legL.upper.rotation.z = 0.12; rig.legL.lower.rotation.z = -0.14;
+        rig.legR.upper.rotation.z = -0.12; rig.legR.lower.rotation.z = -0.14;
+      } else if (pose === 'sprint') {
+        const cyc = t * 14;
+        rig.pelvis.position.y = 0.92 + Math.abs(Math.sin(cyc)) * 0.10;
+        rig.spine.rotation.z = -0.32;
+        rig.legL.upper.rotation.z = Math.sin(cyc) * 0.9;
+        rig.legL.lower.rotation.z = -Math.max(0, Math.cos(cyc)) * 1.05;
+        rig.legR.upper.rotation.z = -Math.sin(cyc) * 0.9;
+        rig.legR.lower.rotation.z = -Math.max(0, -Math.cos(cyc)) * 1.05;
+        rig.armL.upper.rotation.z = -Math.sin(cyc) * 0.8; rig.armL.lower.rotation.z = 0.6;
+        rig.armR.upper.rotation.z = Math.sin(cyc) * 0.8; rig.armR.lower.rotation.z = 0.6;
+      } else if (pose === 'crouch') {
+        rig.pelvis.position.y = 0.56;
+        rig.spine.rotation.z = -0.22;
+        rig.legL.upper.rotation.z = 1.15; rig.legL.lower.rotation.z = -1.65;
+        rig.legR.upper.rotation.z = 1.05; rig.legR.lower.rotation.z = -1.55;
+        rig.armL.upper.rotation.z = 0.65; rig.armL.lower.rotation.z = 0.5;
+        rig.armR.upper.rotation.z = 0.65; rig.armR.lower.rotation.z = 0.5;
+      } else if (pose === 'dig') {
+        const cyc = Math.sin(t * 11);
+        rig.pelvis.position.y = 0.72;
+        rig.spine.rotation.z = -0.35 + cyc * 0.16;
+        rig.legL.upper.rotation.z = 0.55; rig.legL.lower.rotation.z = -0.8;
+        rig.legR.upper.rotation.z = -0.35; rig.legR.lower.rotation.z = -0.4;
+        rig.armL.upper.rotation.z = 0.7 + cyc * 0.45; rig.armL.lower.rotation.z = 0.3;
+        rig.armR.upper.rotation.z = 0.8 + cyc * 0.55; rig.armR.lower.rotation.z = 0.25;
+      } else if (pose === 'stab') {
+        const cyc = ((t * 1.1) % 1.0);
+        const thrust = cyc < 0.35 ? easeOut(cyc / 0.35) : 1 - easeInOut((cyc - 0.35) / 0.65);
+        rig.pelvis.position.y = 0.94;
+        rig.spine.rotation.z = -0.15 - thrust * 0.22;
+        rig.legL.upper.rotation.z = 0.35; rig.legL.lower.rotation.z = -0.3;
+        rig.legR.upper.rotation.z = -0.35; rig.legR.lower.rotation.z = -0.25;
+        rig.armL.upper.rotation.z = 1.15 + thrust * 0.35; rig.armL.lower.rotation.z = 0.2;
+        rig.armR.upper.rotation.z = 1.25 + thrust * 0.42; rig.armR.lower.rotation.z = 0.15;
+      } else if (pose === 'sleep') {
+        rig.root.rotation.z = Math.PI / 2;
+        rig.pelvis.position.y = 0.25;
+        rig.armL.upper.rotation.z = 0.4; rig.armL.lower.rotation.z = 0.4;
+        rig.armR.upper.rotation.z = -0.3; rig.armR.lower.rotation.z = 0.5;
+        rig.legL.upper.rotation.z = 0.2; rig.legL.lower.rotation.z = -0.3;
+        rig.legR.upper.rotation.z = -0.1; rig.legR.lower.rotation.z = -0.2;
+      } else if (pose === 'victory') {
+        rig.pelvis.position.y = 0.75 + Math.sin(t * 4) * 0.04;
+        rig.spine.rotation.z = 0.05;
+        rig.legL.upper.rotation.z = 0.6; rig.legL.lower.rotation.z = -0.9;
+        rig.legR.upper.rotation.z = 0.4; rig.legR.lower.rotation.z = -0.7;
+        rig.armL.upper.rotation.z = 2.4; rig.armL.lower.rotation.z = 0.2;
+        rig.armR.upper.rotation.z = 2.4; rig.armR.lower.rotation.z = 0.2;
+      }
+
+      if (rig.scarfSegments.length > 0) {
+        const sp = (pose === 'sprint' || pose === 'dig') ? 15 : 6;
+        rig.scarfSegments.forEach((seg, idx) => {
+          seg.rotation.y = Math.sin(t * sp - idx * 0.65) * 0.2;
+          seg.rotation.z = Math.cos(t * sp * 0.8 - idx * 0.55) * 0.12;
+        });
+      }
+    }
+
+    // =========================================================================
+    // 8. FULL 47-SECOND CHOREOGRAPHY (9 SCENES MATCHING VOICEOVER!)
+    // =========================================================================
+    const camTelemetry = { sceneIdx: 1, name: 'CRANE PUSH-IN' };
+
+    function updateWorld(t) {
+      // Reset transient VFX
+      sparkPool.forEach(m => m.visible = false);
+      pepperPool.forEach(m => m.visible = false);
+      firePool.forEach(m => m.visible = false);
+      smokePool.forEach(m => m.visible = false);
+      stinkPool.forEach(m => m.visible = false);
+      airBubbles.forEach(m => m.visible = false);
+      rainPoints.visible = false;
+      clashLight.intensity = 0;
+      fireLight.intensity = 0;
+      candleLight.intensity = 0;
+      heroShovel.visible = false;
+      fork1.visible = true;
+      fork2.visible = true;
+      barnFront.visible = true;
+
+      // Sky & Lighting transitions (Day -> Fire -> Night Rain -> Dawn Reveal)
+      if (t < 21.3) {
+        scene.background.copy(skyDayColor);
+        scene.fog.color.copy(skyDayColor);
+        sunLight.intensity = 1.65;
+        hemiLight.intensity = 0.88;
+      } else if (t < 27.5) {
+        const u = easeInOut((t - 21.3) / 1.2);
+        scene.background.copy(skyDayColor).lerp(skyFireColor, u);
+        scene.fog.color.copy(scene.background);
+        sunLight.intensity = lerp(1.65, 0.85, u);
+        fireLight.intensity = 3.5 + Math.sin(t * 24) * 1.0;
+      } else if (t < 35.0) {
+        const u = easeInOut((t - 27.5) / 1.0);
+        scene.background.copy(skyFireColor).lerp(skyNightColor, u);
+        scene.fog.color.copy(scene.background);
+        sunLight.intensity = lerp(0.85, 0.35, u);
+        hemiLight.intensity = lerp(0.85, 0.38, u);
+      } else {
+        const u = easeInOut((t - 35.0) / 2.5);
+        scene.background.copy(skyNightColor).lerp(skyDawnColor, u);
+        scene.fog.color.copy(scene.background);
+        sunLight.intensity = lerp(0.35, 0.95, u);
+        hemiLight.intensity = lerp(0.38, 0.65, u);
+      }
+
+      // Persistent structure unlocks as story progresses
+      woodBoxGroup.visible = t >= 6.2;
+      if (t >= 6.2 && t < 7.0) {
+        const u = easeOut((t - 6.2) / 0.8);
+        woodBoxGroup.scale.setScalar(lerp(0.2, 1.0, u));
+      } else {
+        woodBoxGroup.scale.setScalar(1.0);
+      }
+
+      bambooGroup.visible = t >= 12.8;
+      if (t >= 12.8 && t < 14.0) {
+        const u = easeOut((t - 12.8) / 1.2);
+        bambooGroup.scale.set(1, lerp(0.05, 1.0, u), 1);
+        bambooGroup.position.y = lerp(1.5, 0, u);
+      } else {
+        bambooGroup.scale.set(1, 1, 1);
+        bambooGroup.position.y = 0;
+      }
+
+      vShaft.visible = t >= 23.2;
+      if (t >= 23.2 && t < 25.0) {
+        const u = easeOut((t - 23.2) / 1.8);
+        vShaft.scale.set(1, Math.max(0.05, u), 1);
+        vShaft.position.y = lerp(-0.1, -1.5, u);
+      } else {
+        vShaft.scale.set(1, 1, 1);
+        vShaft.position.y = -1.5;
+      }
+      wetSack.visible = t >= 24.5;
+
+      hTunnel.visible = t >= 30.3;
+      if (t >= 30.3 && t < 37.0) {
+        const u = easeInOut((t - 30.3) / 6.7);
+        hTunnel.scale.set(Math.max(0.04, u), 1, 1);
+        hTunnel.position.x = lerp(-4.5, 0.75, u);
+      } else {
+        hTunnel.scale.set(1, 1, 1);
+        hTunnel.position.x = 0.75;
+      }
+
+      bunkerGroup.visible = t >= 36.2;
+      blanket.visible = t >= 41.2;
+      candleGroup.visible = t >= 41.8;
+      goat.root.visible = t >= 42.2;
+
+      // Default offscreen positions for dog
+      dog.root.position.set(12, 0, 0.5);
+      dog.root.rotation.y = 0;
+
+      // Camera defaults
+      let camPos = new THREE.Vector3(-2.0, 1.5, 12.0);
+      let camTarget = new THREE.Vector3(-2.5, 0.8, 0);
+      let fov = 42;
+      let roll = 0;
+
+      // --- SCENE 1 (0.0 - 3.7s): HERO SPRINTS & DIGS HAY HOLE ---
+      if (t < 3.7) {
+        camTelemetry.sceneIdx = 1; camTelemetry.name = 'CRANE PUSH-IN';
+        const u = easeInOut(t / 3.7);
+        camPos.set(lerp(-0.8, -2.8, u), lerp(3.4, 1.5, u), lerp(13.8, 10.6, u));
+        camTarget.set(lerp(-2.5, -4.0, u), lerp(1.5, 0.9, u), 0);
+        fov = lerp(48, 40, u);
+
+        if (t < 1.9) {
+          const runU = easeInOut(t / 1.9);
+          hero.root.position.set(lerp(-0.5, -4.5, runU), 0, 0.45);
+          applyPose(hero, 'sprint', t, false);
+        } else {
+          hero.root.position.set(-4.5, 0.15, 0.38);
+          applyPose(hero, 'crouch', t, true);
+        }
+        soldier1.root.position.set(1.5, 0, 0.4);
+        soldier2.root.position.set(2.6, 0, -0.3);
+        applyPose(soldier1, 'idle', t, false);
+        applyPose(soldier2, 'idle', t, false);
+      }
+
+      // --- SCENE 2 (3.7 - 6.2s): SOLDIERS STAB PITCHFORKS ---
+      else if (t < 6.2) {
+        camTelemetry.sceneIdx = 2; camTelemetry.name = 'LOW-ANGLE TRACK';
+        const u = easeInOut((t - 3.7) / 2.5);
+        camPos.set(lerp(-2.8, -2.0, u), 0.95, lerp(10.6, 10.2, u));
+        camTarget.set(-3.0, 1.15, 0);
+        fov = 44;
+
+        hero.root.position.set(-4.5, 0.15, 0.38);
+        applyPose(hero, 'crouch', t, true);
+        hero.spine.rotation.z = -0.35 - Math.abs(Math.sin(t * 9)) * 0.2;
+
+        const mU = easeOut(clamp01((t - 3.7) / 0.9));
+        soldier1.root.position.set(lerp(1.2, -1.35, mU), 0, 0.42);
+        soldier2.root.position.set(lerp(2.2, -0.45, mU), 0, -0.22);
+        applyPose(soldier1, mU < 1 ? 'sprint' : 'stab', t, false);
+        applyPose(soldier2, mU < 1 ? 'sprint' : 'stab', t + 0.35, false);
+      }
+
+      // --- SCENE 3 (6.2 - 10.65s): WOODEN BOX + SPARKS + DUTCH ANGLE ---
+      else if (t < 10.65) {
+        camTelemetry.sceneIdx = 3; camTelemetry.name = 'DUTCH CLOSE-UP';
+        const u = easeInOut((t - 6.2) / 4.45);
+        camPos.set(lerp(-2.0, -3.5, u), 1.3, lerp(10.2, 8.2, u));
+        camTarget.set(lerp(-3.0, -4.1, u), 1.0, 0);
+        fov = lerp(42, 36, u);
+        roll = Math.sin(u * Math.PI) * 0.11;
+
+        hero.root.position.set(-4.5, 0.15, 0.38);
+        applyPose(hero, 'crouch', t, true);
+
+        soldier1.root.position.set(-1.15, 0, 0.42);
+        soldier2.root.position.set(-0.25, 0, -0.22);
+        applyPose(soldier1, 'stab', t, false);
+        applyPose(soldier2, 'stab', t + 0.4, false);
+
+        // Sparks & micro-shake on pitchfork impact against wood!
+        const cyc = ((t * 1.1) % 1.0);
+        if (t >= 7.0 && cyc >= 0.28 && cyc <= 0.52) {
+          const su = (cyc - 0.28) / 0.24;
+          clashLight.position.set(-3.55, 1.1, 0.6);
+          clashLight.intensity = 5.0 * (1 - su);
+          camPos.x += Math.sin(t * 95) * 0.08 * (1 - su);
+          camPos.y += Math.cos(t * 85) * 0.06 * (1 - su);
+          sparkPool.forEach((sp, i) => {
+            sp.visible = true;
+            const ang = rand(i * 17) * Math.PI * 2;
+            const spd = 0.5 + rand(i * 23) * 1.1;
+            sp.position.set(-3.55 + Math.cos(ang) * spd * su, 1.1 + Math.sin(ang) * spd * su, 0.55);
+            sp.rotation.z = ang;
+            sp.scale.setScalar(1 - su * 0.8);
+          });
+        }
+      }
+
+      // --- SCENE 4 (10.65 - 16.5s): SUFFOCATING -> BAMBOO SNORKEL ---
+      else if (t < 16.5) {
+        camTelemetry.sceneIdx = 4; camTelemetry.name = 'TILT-UP SNORKEL';
+        const u = easeInOut((t - 10.65) / 5.85);
+        camPos.set(lerp(-3.5, -4.1, u), lerp(1.3, 2.8, u), lerp(8.2, 10.8, u));
+        camTarget.set(-4.3, lerp(1.0, 2.4, u), 0);
+        fov = 42;
+
+        hero.root.position.set(-4.5, 0.15, 0.38);
+        applyPose(hero, 'crouch', t, true);
+        if (t < 12.8) {
+          hero.head.rotation.z = Math.sin(t * 14) * 0.25;
+        }
+        soldier1.root.position.set(0.8, 0, 0.4);
+        soldier2.root.position.set(1.8, 0, -0.3);
+        applyPose(soldier1, 'idle', t, false);
+        applyPose(soldier2, 'idle', t, false);
+
+        if (t >= 13.8) {
+          airBubbles.forEach((b, i) => {
+            b.visible = true;
+            const ph = ((t * 1.5 + i / airBubbles.length) % 1.0);
+            b.position.set(0.22 + Math.sin(t * 7 + i) * 0.04, lerp(5.1, 1.6, ph), 0.32);
+          });
+        }
+      }
+
+      // --- SCENE 5 (16.5 - 21.35s): TRACKING DOG + PEPPER SNEEZE ---
+      else if (t < 21.35) {
+        camTelemetry.sceneIdx = 5; camTelemetry.name = 'DOG TRACK & SNEEZE';
+        const u = easeInOut((t - 16.5) / 4.85);
+        camPos.set(lerp(-2.5, -1.6, u), 1.15, 9.8);
+        camTarget.set(-2.3, 0.85, 0);
+        fov = 42;
+
+        hero.root.position.set(-4.5, 0.15, 0.38);
+        applyPose(hero, 'crouch', t, true);
+        soldier1.root.position.set(0.5, 0, 0.3);
+        soldier2.root.position.set(1.6, 0, -0.3);
+        applyPose(soldier1, 'idle', t, false);
+        applyPose(soldier2, 'idle', t, false);
+
+        if (t < 18.4) {
+          const du = easeOut((t - 16.5) / 1.9);
+          dog.root.position.set(lerp(2.2, -1.9, du), 0, 0.55);
+          dog.head.rotation.z = lerp(0, 0.3, du);
+          const tr = Math.sin(t * 16) * 0.45;
+          dog.legs[0].rotation.z = tr; dog.legs[1].rotation.z = -tr;
+          dog.legs[2].rotation.z = -tr; dog.legs[3].rotation.z = tr;
+        } else if (t < 19.6) {
+          const pu = (t - 18.4) / 1.2;
+          dog.root.position.set(-1.9 + (pu > 0.3 ? (pu - 0.3) * 0.6 : 0), pu > 0.3 ? Math.sin((pu - 0.3) * Math.PI * 2) * 0.32 : 0, 0.55);
+          dog.head.rotation.z = -0.45 + Math.sin(t * 45) * 0.25;
+          pepperPool.forEach((p, i) => {
+            p.visible = true;
+            const ang = (rand(i * 19) - 0.5) * 1.6;
+            const dist = (0.35 + rand(i * 23) * 1.45) * easeOut(pu);
+            p.position.set(-2.5 + Math.cos(ang) * dist, 0.75 + Math.sin(ang) * dist * 0.8, 0.55 + (rand(i * 29) - 0.5) * 0.4);
+          });
+        } else {
+          const ru = easeInOut((t - 19.6) / 1.75);
+          dog.root.position.set(lerp(-1.5, 3.8, ru), 0, 0.55);
+          dog.root.rotation.y = Math.PI;
+          const tr = Math.sin(t * 18) * 0.55;
+          dog.legs[0].rotation.z = tr; dog.legs[1].rotation.z = -tr;
+          dog.legs[2].rotation.z = -tr; dog.legs[3].rotation.z = tr;
+        }
+      }
+
+      // --- SCENE 6 (21.35 - 27.5s): HAYSTACK ON FIRE -> VERTICAL TUNNEL & WET SACK ---
+      else if (t < 27.5) {
+        camTelemetry.sceneIdx = 6; camTelemetry.name = 'FIRE & CUTAWAY DROP';
+        const u = easeInOut((t - 21.35) / 6.15);
+        camPos.set(-3.2, lerp(2.2, -1.1, u), lerp(11.4, 9.8, u));
+        camTarget.set(-4.2, lerp(1.8, -1.3, u), 0);
+        fov = 44;
+
+        // Animated 3D Fire & Smoke on top of haystack!
+        firePool.forEach((f, i) => {
+          f.visible = true;
+          const fx = -5.8 + (i / firePool.length) * 2.8;
+          const fy = 3.2 + Math.sin(t * 14 + i * 2.1) * 0.35 + rand(i * 7) * 0.9;
+          f.position.set(fx, fy, 0.1 + (rand(i * 11) - 0.5) * 0.6);
+          f.scale.set(0.8 + Math.sin(t * 18 + i) * 0.25, 0.9 + Math.cos(t * 20 + i) * 0.35, 0.8);
+          f.material.color.setHex(i % 2 === 0 ? 0xff5500 : 0xffcc22);
+        });
+        smokePool.forEach((s, i) => {
+          s.visible = true;
+          const ph = ((t * 0.55 + i / smokePool.length) % 1.0);
+          s.position.set(-4.5 + Math.sin(t * 3 + i) * 1.1, lerp(2.0, 7.2, ph), 0.3 + (rand(i * 5) - 0.5) * 0.7);
+          s.scale.setScalar(0.5 + ph * 1.5);
+          s.material.opacity = (1 - ph) * 0.65;
+        });
+
+        heroShovel.visible = true;
+        const digU = easeInOut(clamp01((t - 22.8) / 2.6));
+        hero.root.position.set(-4.5, lerp(0.15, -3.2, digU), 0.42);
+        applyPose(hero, digU < 0.95 ? 'dig' : 'crouch', t, true);
+
+        soldier1.root.position.set(-1.1, 0, 0.3);
+        soldier2.root.position.set(0.1, 0, -0.3);
+        applyPose(soldier1, 'idle', t, false);
+        applyPose(soldier2, 'idle', t, false);
+      }
+
+      // --- SCENE 7 (27.5 - 33.45s): NIGHT IN BARN -> RAIN COVERING SHOVEL ---
+      else if (t < 33.45) {
+        camTelemetry.sceneIdx = 7; camTelemetry.name = 'NIGHT RAIN TRACK';
+        barnFront.visible = false; // cutaway open the red barn to see sleeping soldiers!
+        const u = easeInOut((t - 27.5) / 5.95);
+        camPos.set(lerp(-1.5, 0.8, u), lerp(1.2, -0.6, u), 12.2);
+        camTarget.set(lerp(-0.5, 0.5, u), lerp(0.4, -0.9, u), 0);
+        fov = 45;
+
+        // Soldiers sleeping inside barn
+        fork1.visible = false; fork2.visible = false;
+        soldier1.root.position.set(0.2, 0.15, -1.0);
+        soldier2.root.position.set(1.6, 0.15, -1.2);
+        applyPose(soldier1, 'sleep', t, false);
+        applyPose(soldier2, 'sleep', t, false);
+
+        // Heavy 3D rain starts at t = 30.2s!
+        if (t >= 30.2) {
+          rainPoints.visible = true;
+          const rp = rainGeo.attributes.position.array;
+          for (let i = 0; i < RAIN_COUNT; i++) {
+            const s = rainSeeds[i];
+            rp[i * 3] = s.x - ((t * 2.5) % 4);
+            rp[i * 3 + 1] = ((s.y - t * 18) % 14 + 14) % 14;
+            rp[i * 3 + 2] = s.z;
+          }
+          rainGeo.attributes.position.needsUpdate = true;
+        }
+
+        // Hero digging horizontal tunnel during rain!
+        heroShovel.visible = true;
+        const hU = easeInOut(clamp01((t - 30.3) / 3.15));
+        hero.root.position.set(lerp(-4.3, 1.2, hU), -3.35, 0.42);
+        applyPose(hero, t >= 30.2 ? 'dig' : 'crouch', t, true);
+      }
+
+      // --- SCENE 8 (33.45 - 41.25s): TUNNEL TO LIVESTOCK PEN & STINK SHIELD ---
+      else if (t < 41.25) {
+        camTelemetry.sceneIdx = 8; camTelemetry.name = 'PEN & ODOR SHIELD';
+        const u = easeInOut((t - 33.45) / 7.8);
+        camPos.set(lerp(1.5, 5.2, u), lerp(-0.3, 0.2, u), lerp(11.8, 11.4, u));
+        camTarget.set(lerp(2.2, 5.2, u), lerp(-0.8, -0.7, u), 0);
+        fov = 44;
+
+        // Soldiers guarding outside barn, recoiling from stink
+        soldier1.root.position.set(2.4, 0, 0.4);
+        soldier2.root.position.set(3.3, 0, -0.2);
+        applyPose(soldier1, 'idle', t, true);
+        applyPose(soldier2, 'idle', t, true);
+        if (t > 37.5) {
+          soldier1.armL.upper.rotation.z = 1.9;
+          soldier2.armL.upper.rotation.z = 1.9;
+        }
+
+        // Dog confused by stink
+        dog.root.position.set(4.1, 0, 0.55);
+        dog.root.rotation.y = Math.PI;
+        dog.head.rotation.z = Math.sin(t * 14) * 0.25;
+
+        // Green stink clouds rising from livestock pen!
+        stinkPool.forEach((st, i) => {
+          st.visible = true;
+          const ph = ((t * 0.5 + i / stinkPool.length) % 1.0);
+          st.position.set(4.8 + (i % 5) * 0.65 + Math.sin(t * 4 + i) * 0.2, 0.3 + ph * 2.4, 0.3);
+          st.scale.setScalar(0.5 + ph * 0.9);
+          st.material.opacity = (1 - ph) * 0.58;
+        });
+
+        // Hero finishes digging into bunker under pen
+        heroShovel.visible = t < 37.5;
+        const hU = easeOut(clamp01((t - 33.45) / 3.8));
+        hero.root.position.set(lerp(1.2, 5.5, hU), -3.35, 0.42);
+        applyPose(hero, hU < 0.95 ? 'dig' : 'idle', t, true);
+      }
+
+      // --- SCENE 9 (41.25 - 47.0s): COZY BUNKER + GOAT + HERO PULL-BACK REVEAL ---
+      else {
+        camTelemetry.sceneIdx = 9; camTelemetry.name = 'HERO PULL-BACK REVEAL';
+        const u = easeInOut((t - 41.25) / 5.75);
+        // Start tight on cozy bunker with candle & goat, then pull back wide to show entire masterpiece!
+        if (t < 44.0) {
+          const zU = easeInOut((t - 41.25) / 2.75);
+          camPos.set(lerp(5.5, 5.9, zU), lerp(-1.8, -2.1, zU), lerp(7.8, 6.2, zU));
+          camTarget.set(5.9, -2.5, 0);
+          fov = 40;
+        } else {
+          const pU = easeInOut((t - 44.0) / 3.0);
+          camPos.set(lerp(5.9, 1.0, pU), lerp(-2.1, 0.6, pU), lerp(6.2, 18.8, pU));
+          camTarget.set(lerp(5.9, 0.8, pU), lerp(-2.5, -0.3, pU), 0);
+          fov = lerp(40, 48, pU);
+        }
+
+        candleLight.intensity = 2.6 + Math.sin(t * 22) * 0.4;
+        hero.root.position.set(5.25, -3.45, 0.45);
+        applyPose(hero, 'victory', t, true);
+
+        goat.root.position.set(6.85, -3.55, 0.45);
+        goat.head.rotation.z = Math.sin(t * 14) * 0.18;
+
+        soldier1.root.position.set(1.5, 0, 0.35);
+        soldier2.root.position.set(2.5, 0, -0.25);
+        applyPose(soldier1, 'idle', t, false);
+        applyPose(soldier2, 'idle', t, false);
+      }
+
+      camera.fov = fov;
+      camera.updateProjectionMatrix();
+      camera.position.copy(camPos);
+      camera.lookAt(camTarget);
+      if (Math.abs(roll) > 0.001) camera.rotateZ(roll);
+    }
+
+    // =========================================================================
+    // 9. 2D COMPOSITOR (WebGL + SUBTLE CAM HUD + KINETIC SUBTITLES)
+    // =========================================================================
+    function drawSubtitles(t) {
+      const sub = SUBTITLES.find(x => t >= x.s && t < x.e);
+      if (!sub) return;
+      const age = t - sub.s;
+      const pop = age < 0.09 ? lerp(1.14, 1.0, age / 0.09) : 1.0;
+
+      ctx2d.save();
+      const baseFontSize = Math.round(58 * pop);
+      ctx2d.font = `900 ${baseFontSize}px "Noto Sans", "DejaVu Sans", sans-serif`;
+      ctx2d.textBaseline = 'middle';
+      ctx2d.lineJoin = 'round';
+      ctx2d.lineWidth = 14;
+      ctx2d.strokeStyle = '#000000';
+
+      const lineH = Math.round(baseFontSize * 1.28);
+      const totalH = sub.lines.length * lineH;
+      const centerY = 1380; // YouTube Shorts lower-middle safe zone!
+      let curY = centerY - totalH / 2 + lineH / 2;
+
+      const spaceW = ctx2d.measureText(' ').width;
+      for (const line of sub.lines) {
+        let totalW = 0;
+        const measured = line.map(([txt, col], idx) => {
+          const w = ctx2d.measureText(txt).width;
+          totalW += w + (idx < line.length - 1 ? spaceW : 0);
+          return { txt, col, w };
+        });
+
+        let curX = (W - totalW) / 2;
+        for (const seg of measured) {
+          ctx2d.strokeText(seg.txt, curX, curY);
+          ctx2d.fillStyle = seg.col;
+          ctx2d.fillText(seg.txt, curX, curY);
+          curX += seg.w + spaceW;
+        }
+        curY += lineH;
+      }
+      ctx2d.restore();
+    }
+
+    window.render = function(t) {
+      updateWorld(t);
+      renderer.render(scene, camera);
+
+      ctx2d.clearRect(0, 0, W, H);
+      ctx2d.drawImage(renderer.domElement, 0, 0, W, H);
+
+      // Subtle cinematic vignette
+      const vig = ctx2d.createRadialGradient(W / 2, H / 2, W * 0.35, W / 2, H / 2, H * 0.65);
+      vig.addColorStop(0, 'rgba(0,0,0,0)');
+      vig.addColorStop(1, 'rgba(0,0,0,0.34)');
+      ctx2d.fillStyle = vig;
+      ctx2d.fillRect(0, 0, W, H);
+
+      // Top-left subtle scene badge (inspired by reference Director HUD!)
+      ctx2d.save();
+      ctx2d.fillStyle = 'rgba(5, 8, 18, 0.58)';
+      ctx2d.beginPath();
+      ctx2d.roundRect(36, 95, 420, 48, 12);
+      ctx2d.fill();
+      ctx2d.strokeStyle = 'rgba(34, 211, 238, 0.45)';
+      ctx2d.lineWidth = 2;
+      ctx2d.stroke();
+      ctx2d.fillStyle = '#f43f5e';
+      ctx2d.beginPath();
+      ctx2d.arc(62, 119, 7, 0, Math.PI * 2);
+      ctx2d.fill();
+      ctx2d.font = '700 20px "Noto Sans", "DejaVu Sans", monospace';
+      ctx2d.fillStyle = '#22d3ee';
+      ctx2d.textBaseline = 'middle';
+      ctx2d.fillText(`CAM ${camTelemetry.sceneIdx}: ${camTelemetry.name}`, 82, 119);
+      ctx2d.restore();
+
+      drawSubtitles(t);
+    };
+
+    window.render(0);
+    window.READY = true;
+  })();
+  </script>
+</body>
+</html>

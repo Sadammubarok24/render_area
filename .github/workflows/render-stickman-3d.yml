@@ -1,0 +1,57 @@
+name: Render Stickman 3D Cinema (9:16 Cloud)
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - 'stickman_jerami/**'
+      - '.github/workflows/render-stickman-3d.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  render-stickman-3d:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout repository (SHA-256 compatible)
+        run: |
+          git --version
+          git clone --depth 1 --branch "${GITHUB_REF_NAME:-main}" \
+            "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git" .
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Install FFmpeg and Noto Bold font
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg fonts-noto-core
+
+      - name: Install Three.js and Playwright Chromium
+        working-directory: stickman_jerami
+        run: |
+          npm install
+          npx playwright install --with-deps chromium
+
+      - name: Render 1080x1920 Stickman 3D Cinema MP4 (Cloud)
+        working-directory: stickman_jerami
+        run: node render_cloud.mjs
+
+      - name: Verify rendered MP4 with ffprobe
+        working-directory: stickman_jerami
+        run: |
+          ls -lh markas_jerami_stickman_3d.mp4
+          ffprobe -v error -show_entries format=duration,size -show_entries stream=codec_name,width,height,r_frame_rate -of default=noprint_wrappers=1 markas_jerami_stickman_3d.mp4
+
+      - name: Upload Stickman 3D MP4 Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: markas-jerami-stickman-3d
+          path: stickman_jerami/markas_jerami_stickman_3d.mp4
+          retention-days: 14

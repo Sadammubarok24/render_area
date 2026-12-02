@@ -1,0 +1,9 @@
+{
+  "name": "stickman-jerami-3d",
+  "version": "1.0.0",
+  "type": "module",
+  "dependencies": {
+    "playwright": "^1.49.0",
+    "three": "0.128.0"
+  }
+}
