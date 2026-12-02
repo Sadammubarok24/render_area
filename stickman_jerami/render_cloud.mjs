@@ -6,10 +6,10 @@ import { fileURLToPath } from 'url';
 import { chromium } from 'playwright';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const W = 1080;
-const H = 1920;
-const FPS = 30;
-const WORKERS = 3;
+const W = 720;
+const H = 1280;
+const FPS = 24;
+const WORKERS = 4;
 const OUT_MP4 = path.join(__dirname, 'markas_jerami_stickman_3d.mp4');
 const AUDIO_PATH = path.join(__dirname, 'voiceover.mp3');
 
@@ -92,6 +92,7 @@ async function main() {
       const ff = spawn('ffmpeg', [
         '-y', '-loglevel', 'error',
         '-f', 'image2pipe', '-framerate', String(FPS), '-c:v', 'mjpeg', '-i', '-',
+        '-vf', 'scale=1080:1920:flags=lanczos',
         '-c:v', 'libx264', '-preset', 'fast', '-crf', '18', '-pix_fmt', 'yuv420p',
         segPath,
       ], { stdio: ['pipe', 'inherit', 'inherit'] });

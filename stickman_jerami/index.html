@@ -12,13 +12,13 @@
   </style>
 </head>
 <body>
-  <canvas id="cinemaCanvas" width="1080" height="1920"></canvas>
+  <canvas id="cinemaCanvas" width="720" height="1280"></canvas>
   <script>
   (() => {
     'use strict';
 
-    const W = 1080;
-    const H = 1920;
+    const W = 720;
+    const H = 1280;
     const DURATION = 47.0;
     window.DUR = DURATION;
 
@@ -132,8 +132,7 @@
     const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
     renderer.setSize(W, H, false);
     renderer.setPixelRatio(1);
-    renderer.shadowMap.enabled = true;
-    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.shadowMap.enabled = false;
 
     const scene = new THREE.Scene();
     const skyDayColor = new THREE.Color('#6db8f0');
@@ -1155,16 +1154,16 @@
       const pop = age < 0.09 ? lerp(1.14, 1.0, age / 0.09) : 1.0;
 
       ctx2d.save();
-      const baseFontSize = Math.round(58 * pop);
+      const baseFontSize = Math.round(40 * pop);
       ctx2d.font = `900 ${baseFontSize}px "Noto Sans", "DejaVu Sans", sans-serif`;
       ctx2d.textBaseline = 'middle';
       ctx2d.lineJoin = 'round';
-      ctx2d.lineWidth = 14;
+      ctx2d.lineWidth = 10;
       ctx2d.strokeStyle = '#000000';
 
       const lineH = Math.round(baseFontSize * 1.28);
       const totalH = sub.lines.length * lineH;
-      const centerY = 1380; // YouTube Shorts lower-middle safe zone!
+      const centerY = 920; // YouTube Shorts lower-middle safe zone at 720x1280!
       let curY = centerY - totalH / 2 + lineH / 2;
 
       const spaceW = ctx2d.measureText(' ').width;
@@ -1202,23 +1201,23 @@
       ctx2d.fillStyle = vig;
       ctx2d.fillRect(0, 0, W, H);
 
-      // Top-left subtle scene badge (inspired by reference Director HUD!)
+      // Top-left subtle scene badge (scaled for 720x1280)
       ctx2d.save();
       ctx2d.fillStyle = 'rgba(5, 8, 18, 0.58)';
       ctx2d.beginPath();
-      ctx2d.roundRect(36, 95, 420, 48, 12);
+      ctx2d.roundRect(24, 64, 290, 34, 9);
       ctx2d.fill();
       ctx2d.strokeStyle = 'rgba(34, 211, 238, 0.45)';
-      ctx2d.lineWidth = 2;
+      ctx2d.lineWidth = 1.5;
       ctx2d.stroke();
       ctx2d.fillStyle = '#f43f5e';
       ctx2d.beginPath();
-      ctx2d.arc(62, 119, 7, 0, Math.PI * 2);
+      ctx2d.arc(42, 81, 5, 0, Math.PI * 2);
       ctx2d.fill();
-      ctx2d.font = '700 20px "Noto Sans", "DejaVu Sans", monospace';
+      ctx2d.font = '700 14px "Noto Sans", "DejaVu Sans", monospace';
       ctx2d.fillStyle = '#22d3ee';
       ctx2d.textBaseline = 'middle';
-      ctx2d.fillText(`CAM ${camTelemetry.sceneIdx}: ${camTelemetry.name}`, 82, 119);
+      ctx2d.fillText(`CAM ${camTelemetry.sceneIdx}: ${camTelemetry.name}`, 56, 81);
       ctx2d.restore();
 
       drawSubtitles(t);
